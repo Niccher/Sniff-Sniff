@@ -114,13 +114,41 @@ class RoomFusionEngine:
         bssid: str = "",
         ssid: str = "",
         freq_mhz: int | None = None,
+        tx_mbps: float | None = None,
+        rx_mbps: float | None = None,
+        tx_retries: int | None = None,
     ) -> tuple[DetectorSnapshot, MotionEvent | None]:
         det = self._detectors[sensor_id]
-        snap, ev_kind = det.update(rssi, now, bssid=bssid, ssid=ssid, freq_mhz=freq_mhz)
+        snap, ev_kind = det.update(
+            rssi,
+            now,
+            bssid=bssid,
+            ssid=ssid,
+            freq_mhz=freq_mhz,
+            tx_mbps=tx_mbps,
+            rx_mbps=rx_mbps,
+            tx_retries=tx_retries,
+        )
         created: MotionEvent | None = None
         if ev_kind is not None:
             created = self._record_event(det, snap, ev_kind, elapsed_s)
         return snap, created
+
+    def record_marker(self, note: str, elapsed_s: float) -> MotionEvent:
+        """Record a user-initiated experiment bookmark in the event timeline."""
+        cleaned = note.strip() or "Experiment marker"
+        ev = MotionEvent(
+            timestamp=datetime.now().isoformat(timespec="seconds"),
+            elapsed_s=elapsed_s,
+            sensor_id="user",
+            sensor_label="Bookmark",
+            kind="MARKER",
+            rssi=None,
+            delta=None,
+            message=f"Marker: {cleaned}",
+        )
+        self._events.append(ev)
+        return ev
 
     def mark_health(
         self,

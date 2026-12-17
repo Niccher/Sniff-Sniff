@@ -139,12 +139,16 @@ class LaptopWifiSensor(BaseSensor):
                 )
                 link = parse_iw_link(self.interface, out)
                 if link.connected and link.signal_dbm is not None:
+                    tx_m = re.search(r"tx bitrate:\s*(\d+(?:\.\d+)?)\s*MBit/s", out)
+                    rx_m = re.search(r"rx bitrate:\s*(\d+(?:\.\d+)?)\s*MBit/s", out)
                     return Sample(
                         rssi=link.signal_dbm,
                         timestamp=now,
                         bssid=link.bssid,
                         ssid=link.ssid,
                         freq_mhz=link.freq_mhz,
+                        tx_mbps=float(tx_m.group(1)) if tx_m else None,
+                        rx_mbps=float(rx_m.group(1)) if rx_m else None,
                     )
             except Exception:
                 pass

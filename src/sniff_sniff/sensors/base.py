@@ -18,6 +18,9 @@ class Sample:
     bssid: str = ""
     ssid: str = ""
     freq_mhz: int | None = None
+    tx_mbps: float | None = None
+    rx_mbps: float | None = None
+    tx_retries: int | None = None
 
 
 class BaseSensor(ABC):

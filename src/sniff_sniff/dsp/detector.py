@@ -10,7 +10,7 @@ from typing import Any, Literal
 from sniff_sniff.config import DetectorProfile
 
 SensorState = Literal["WAITING", "CALIBRATING", "STILL", "MOTION", "STALE", "OFFLINE"]
-EventKind = Literal["MOTION_START", "MOTION_END", "RECALIBRATED", "BSSID_ROAM"]
+EventKind = Literal["MOTION_START", "MOTION_END", "RECALIBRATED", "BSSID_ROAM", "MARKER"]
 
 
 @dataclass
@@ -29,7 +29,13 @@ class DetectorSnapshot:
     bssid: str = ""
     ssid: str = ""
     freq_mhz: int | None = None
+    tx_mbps: float | None = None
+    rx_mbps: float | None = None
+    tx_retries: int | None = None
+    max_delta: float = 0.0
+    avg_rssi: float | None = None
     samples_seen: int = 0
+    motion_samples: int = 0
     motion_count: int = 0
     recalibrated_count: int = 0
     last_update: float = 0.0
@@ -50,7 +56,13 @@ class DetectorSnapshot:
             "bssid": self.bssid,
             "ssid": self.ssid,
             "freq_mhz": self.freq_mhz,
+            "tx_mbps": None if self.tx_mbps is None else round(self.tx_mbps, 1),
+            "rx_mbps": None if self.rx_mbps is None else round(self.rx_mbps, 1),
+            "tx_retries": self.tx_retries,
+            "max_delta": round(self.max_delta, 2),
+            "avg_rssi": None if self.avg_rssi is None else round(self.avg_rssi, 1),
             "samples_seen": self.samples_seen,
+            "motion_samples": self.motion_samples,
             "motion_count": self.motion_count,
             "recalibrated_count": self.recalibrated_count,
             "last_update": round(self.last_update, 3),
@@ -78,6 +90,7 @@ class AdaptiveMotionDetector:
         self._calm_since: float | None = None
         self._flat_since: float | None = None
         self._last_bssid: str = ""
+        self._rssi_sum: float = 0.0
 
         self.snapshot = DetectorSnapshot(sensor_id=sensor_id, label=label, kind=kind)
 
@@ -120,6 +133,9 @@ class AdaptiveMotionDetector:
         bssid: str = "",
         ssid: str = "",
         freq_mhz: int | None = None,
+        tx_mbps: float | None = None,
+        rx_mbps: float | None = None,
+        tx_retries: int | None = None,
     ) -> tuple[DetectorSnapshot, EventKind | None]:
         """Ingest one RSSI sample and return updated state plus optional transition event."""
         snap = self.snapshot
@@ -137,6 +153,8 @@ class AdaptiveMotionDetector:
         snap.last_update = now
         snap.error = None
         snap.samples_seen += 1
+        self._rssi_sum += rssi
+        snap.avg_rssi = self._rssi_sum / snap.samples_seen
         snap.history.append(rssi)
         if bssid:
             snap.bssid = bssid.lower()
@@ -144,6 +162,12 @@ class AdaptiveMotionDetector:
             snap.ssid = ssid
         if freq_mhz is not None:
             snap.freq_mhz = freq_mhz
+        if tx_mbps is not None:
+            snap.tx_mbps = tx_mbps
+        if rx_mbps is not None:
+            snap.rx_mbps = rx_mbps
+        if tx_retries is not None:
+            snap.tx_retries = tx_retries
 
         self._jitter_buf.append(rssi)
         std = statistics.pstdev(self._jitter_buf) if len(self._jitter_buf) > 1 else 0.0
@@ -164,6 +188,7 @@ class AdaptiveMotionDetector:
         delta = abs(rssi - baseline)
         snap.baseline = baseline
         snap.delta = delta
+        snap.max_delta = max(snap.max_delta, delta)
         snap.std = std
         snap.intensity = self._compute_intensity(delta, std)
 
@@ -177,6 +202,7 @@ class AdaptiveMotionDetector:
             if enter_triggered:
                 snap.state = "MOTION"
                 snap.motion_count += 1
+                snap.motion_samples += 1
                 event = "MOTION_START"
             else:
                 snap.state = "STILL"
@@ -218,6 +244,7 @@ class AdaptiveMotionDetector:
             self._calm_since = None
 
         snap.state = "MOTION"
+        snap.motion_samples += 1
         return snap, event
 
     def mark_health(self, now: float, *, online: bool, error: str | None = None) -> DetectorSnapshot:

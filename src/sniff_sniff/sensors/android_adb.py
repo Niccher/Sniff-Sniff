@@ -17,6 +17,8 @@ ADB_RSSI_RE = re.compile(r"RSSI:\s*(-?\d+)")
 ADB_SSID_RE = re.compile(r'SSID:\s*"([^"]*)"')
 ADB_BSSID_RE = re.compile(r"BSSID:\s*([0-9a-fA-F:]{17})")
 ADB_FREQ_RE = re.compile(r"Frequency:\s*(\d+)\s*MHz")
+ADB_TX_SPEED_RE = re.compile(r"Tx Link speed:\s*(\d+(?:\.\d+)?)Mbps")
+ADB_RX_SPEED_RE = re.compile(r"Rx Link speed:\s*(\d+(?:\.\d+)?)Mbps")
 
 
 def parse_adb_wifi_status_line(line: str, now: float) -> Sample | None:
@@ -27,12 +29,16 @@ def parse_adb_wifi_status_line(line: str, now: float) -> Sample | None:
     ssid_m = ADB_SSID_RE.search(line)
     bssid_m = ADB_BSSID_RE.search(line)
     freq_m = ADB_FREQ_RE.search(line)
+    tx_m = ADB_TX_SPEED_RE.search(line)
+    rx_m = ADB_RX_SPEED_RE.search(line)
     return Sample(
         rssi=float(rssi_m.group(1)),
         timestamp=now,
         bssid=bssid_m.group(1).lower() if bssid_m else "",
         ssid=ssid_m.group(1) if ssid_m else "",
         freq_mhz=int(freq_m.group(1)) if freq_m else None,
+        tx_mbps=float(tx_m.group(1)) if tx_m else None,
+        rx_mbps=float(rx_m.group(1)) if rx_m else None,
     )
 
 
