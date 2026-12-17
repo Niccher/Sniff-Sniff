@@ -105,6 +105,15 @@ Station 4c:f9:5d:c3:2b:34 (on wlp2s0)
         self.assertEqual(devices[2].role, "ADB Phone")
         self.assertEqual(devices[3].role, "LAN Host")
 
+        # Also handle `ip -4 neigh show dev <iface>` format where `dev` column is omitted
+        short_neigh = "192.168.100.1 lladdr 4c:f9:5d:c3:2b:34 REACHABLE\n"
+        short_devs = parse_ip_neigh(
+            short_neigh, local_iface="wlp2s0", gateway_ip="192.168.100.1"
+        )
+        self.assertEqual(len(short_devs), 1)
+        self.assertEqual(short_devs[0].interface, "wlp2s0")
+        self.assertEqual(short_devs[0].role, "Gateway / Router")
+
     def test_sticker_builders(self) -> None:
         nic = NetworkCardInfo(
             chipset="Intel Corporation Wireless 8265",

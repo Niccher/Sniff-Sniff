@@ -34,7 +34,7 @@ PCI_HEADER_RE = re.compile(
 )
 PCI_DRIVER_RE = re.compile(r"Kernel driver in use:\s*(\S+)")
 IP_NEIGH_RE = re.compile(
-    r"^(\d+\.\d+\.\d+\.\d+)\s+dev\s+(\S+)(?:\s+lladdr\s+([0-9a-fA-F:]{17}))?\s+([A-Z]+)"
+    r"^(\d+\.\d+\.\d+\.\d+)(?:\s+dev\s+(\S+))?(?:\s+lladdr\s+([0-9a-fA-F:]{17}))?\s+([A-Z]+)"
 )
 
 
@@ -291,6 +291,7 @@ def parse_ip_neigh(
         ip_addr, dev, mac, state = match.groups()
         if state == "FAILED":
             continue
+        dev_name = dev or local_iface or "wlan"
         mac_clean = (mac or "").lower()
         is_gw = bool(gateway_ip and ip_addr == gateway_ip)
         is_phone = ip_addr in phones
@@ -307,7 +308,7 @@ def parse_ip_neigh(
         by_ip[ip_addr] = LanDevice(
             ip=ip_addr,
             mac=mac_clean or "unknown",
-            interface=dev,
+            interface=dev_name,
             state=state,
             role=role,
             is_local=is_local,
