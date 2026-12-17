@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import mimetypes
 import queue
@@ -13,6 +14,8 @@ from typing import Any
 
 from sniff_sniff.runtime import MonitoringRuntime
 from sniff_sniff.storage.logger import list_sessions, load_session_series, resolve_safe_session_path
+from sniff_sniff.versioning import get_build_info
+from sniff_sniff.web.docs_renderer import load_doc_page
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -38,7 +41,7 @@ class SniffHttpServer(ThreadingHTTPServer):
 
 
 class DashboardRequestHandler(BaseHTTPRequestHandler):
-    """Handles static UI/vendor assets, JSON REST endpoints, and live SSE streams."""
+    """Handles static UI/vendor assets, `/docs`, JSON REST APIs, and live SSE streams."""
 
     server: SniffHttpServer
 
@@ -46,14 +49,74 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         # Suppress noisy per-request stderr logs while keeping server output clean
         return
 
+    def _send_html(self, content: str, status: int = HTTPStatus.OK) -> None:
+        body = content.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
         body = json.dumps(payload).encode("utf-8")
+        build = get_build_info()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("X-Sniff-Version", build.version)
+        self.send_header("X-Sniff-API-Version", build.api_version)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _render_template(self, template_name: str, replacements: dict[str, str]) -> str:
+        raw = (STATIC_DIR / template_name).read_text(encoding="utf-8")
+        for key, value in replacements.items():
+            raw = raw.replace(f"{{{{{key}}}}}", value)
+        return raw
+
+    def _serve_index(self) -> None:
+        build = get_build_info()
+        rendered = self._render_template(
+            "index.html",
+            {
+                "ASSET_VERSION": build.asset_version,
+                "APP_VERSION": html.escape(build.version),
+                "API_VERSION": html.escape(build.api_version),
+                "COMMIT_HASH": html.escape(build.commit_hash),
+                "COMMIT_DATE": html.escape(build.commit_date),
+            },
+        )
+        self._send_html(rendered)
+
+    def _serve_docs_page(self, slug: str) -> None:
+        build = get_build_info()
+        doc = load_doc_page(slug)
+        nav_items: list[str] = []
+        for item in doc["pages"]:
+            active = " active" if item["slug"] == doc["slug"] else ""
+            nav_items.append(
+                f'<a href="/docs?page={html.escape(item["slug"])}" '
+                f'class="list-group-item list-group-item-action bg-transparent{active}">'
+                f'<i class="bi {html.escape(item["icon"])} me-2"></i>'
+                f'{html.escape(item["title"])}</a>'
+            )
+        rendered = self._render_template(
+            "docs.html",
+            {
+                "ASSET_VERSION": build.asset_version,
+                "APP_VERSION": html.escape(build.version),
+                "API_VERSION": html.escape(build.api_version),
+                "COMMIT_HASH": html.escape(build.commit_hash),
+                "COMMIT_DATE": html.escape(build.commit_date),
+                "DOC_TITLE": html.escape(doc["title"]),
+                "DOC_SOURCE": html.escape(doc["source_file"]),
+                "DOC_NAV_HTML": "\n".join(nav_items),
+                "DOC_CONTENT_HTML": doc["html"],
+            },
+        )
+        self._send_html(rendered)
 
     def _send_static(self, rel_path: str) -> None:
         """Safely serve a file strictly contained inside STATIC_DIR (supports nested vendor/)."""
@@ -118,13 +181,21 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query)
 
         if path in ("/", "/index.html"):
-            self._send_static("index.html")
+            self._serve_index()
             return
-        if path in ("/styles.css", "/app.js") or path.startswith("/vendor/"):
+        if path in ("/docs", "/docs/"):
+            slug = query.get("page", ["quickstart"])[0]
+            self._serve_docs_page(slug)
+            return
+        if path in ("/styles.css", "/app.js", "/qr.js") or path.startswith("/vendor/"):
             self._send_static(path.lstrip("/"))
             return
         if path == "/api/status":
             self._send_json(self.server.runtime.get_status())
+            return
+        if path == "/api/docs":
+            slug = query.get("page", ["quickstart"])[0]
+            self._send_json(load_doc_page(slug))
             return
         if path == "/api/events":
             self._handle_sse()
@@ -244,13 +315,17 @@ def serve_dashboard(runtime: MonitoringRuntime, host: str, port: int) -> None:
     """Start the background sensor runtime and serve the live web dashboard until interrupted."""
     server = create_web_server(runtime, host, port)
     runtime.start_background_loop()
+    build = get_build_info()
 
-    print(f"Sniff Sniff Web Dashboard [{runtime.effective_mode.upper()} mode]")
+    print(
+        f"Sniff Sniff v{build.version} ({build.commit_hash}) — Web Dashboard [{runtime.effective_mode.upper()} mode]"
+    )
     print(f"  Local URL:  http://127.0.0.1:{port}")
     if host == "0.0.0.0" and runtime.lan_ip:
         print(f"  Phone URL:  http://{runtime.lan_ip}:{port}")
     elif host != "127.0.0.1":
         print(f"  Bind URL:   http://{host}:{port}")
+    print(f"  Docs URL:   http://127.0.0.1:{port}/docs")
     if runtime.logger.current_path:
         print(f"  CSV Log:    {runtime.logger.current_path}")
     for note in runtime.startup_notes:
