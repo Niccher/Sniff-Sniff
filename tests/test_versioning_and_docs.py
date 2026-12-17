@@ -65,6 +65,21 @@ A paragraph with **bold**, *italic*, `inline_code`, and [Arch](docs/architecture
         # Ensure each row still has exactly 3 cells (no broken 4-column split)
         self.assertEqual(rendered.count("<td>"), 6)
 
+    def test_offline_shields_badges_and_github_alerts(self) -> None:
+        md = """[![Release](https://img.shields.io/badge/Release-v0.5.0-blue.svg?logo=github)](https://github.com/Niccher/Sniff-Sniff/releases)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+> [!NOTE]
+> Offline alert card works in `/docs`.
+"""
+        rendered = render_markdown_to_html(md, current_rel_path="README.md")
+        self.assertNotIn("img.shields.io", rendered)
+        self.assertIn("badge rounded-pill text-bg-primary", rendered)
+        self.assertIn("badge rounded-pill text-bg-success", rendered)
+        self.assertIn('href="/docs?page=license"', rendered)
+        self.assertIn("alert alert-info", rendered)
+        self.assertIn("Offline alert card works", rendered)
+
     def test_load_all_allowlisted_docs_and_fallback_unknown_slug(self) -> None:
         slugs = {p.slug for p in DOC_CATALOG}
         self.assertIn("esp32", slugs)

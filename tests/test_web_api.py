@@ -155,6 +155,11 @@ class TestWebDashboardApi(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("Architecture", docs_html)
         self.assertNotIn("{{COMMIT_HASH}}", docs_html)
+        # Light-theme regression checks: active nav item must NOT carry bg-transparent, footer uses text-body-emphasis
+        self.assertNotIn('bg-transparent py-1 px-3 small active', docs_html)
+        self.assertIn('py-1 px-3 small active', docs_html)
+        self.assertIn('text-body-emphasis', docs_html)
+        self.assertNotIn('class="text-light"', docs_html)
 
         code, docs_json = self._request("GET", "/api/docs?page=changelog")
         self.assertEqual(code, 200)
