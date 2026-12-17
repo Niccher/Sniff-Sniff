@@ -17,6 +17,7 @@ from sniff_sniff.dsp.fusion import RoomSnapshot
 from sniff_sniff.runtime import MonitoringRuntime
 from sniff_sniff.sensors.adb_discover import discover_lan_adb_devices, parse_port_list
 from sniff_sniff.sensors.android_adb import discover_online_adb_targets
+from sniff_sniff.sensors.monitor_beacon import run_monitor_beacon_sniffer
 from sniff_sniff.sensors.scanner import AccessPoint, scan_android_aps, scan_laptop_aps
 from sniff_sniff.web.server import serve_dashboard
 
@@ -291,6 +292,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_fp.add_argument("--interface", default=None, help="Preferred network interface")
     p_fp.add_argument("--ports", default="5555", help="Comma-separated ADB TCP ports (default: 5555)")
 
+    # monitor (sudo passive 802.11 Radiotap beacon sniffer)
+    p_mon = sub.add_parser(
+        "monitor",
+        help="(sudo, Linux) Passive 10 Hz 802.11 Radiotap beacon sniffer across unconnected routers",
+    )
+    p_mon.add_argument("--interface", default=None, help="Wireless interface (e.g. wlp2s0 or USB dongle)")
+    p_mon.add_argument("-c", "--channel", type=int, default=7, help="802.11 channel to listen on (default: 7)")
+    p_mon.add_argument("--duration", type=float, default=0.0, help="Auto-stop after N seconds (0 = until Ctrl+C)")
+    p_mon.add_argument("--max-routers", type=int, default=15, help="Max routers tracked simultaneously (default: 15)")
+
     # replay
     p_rep = sub.add_parser("replay", help="Replay a recorded CSV log through the DSP detector (CLI or Web)")
     p_rep.add_argument("csv_file", type=Path, help="Path to a recorded CSV file")
@@ -353,6 +364,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 0
             print("No ADB devices found on USB or LAN.")
             return 1
+
+        if args.command == "monitor":
+            return run_monitor_beacon_sniffer(
+                interface=args.interface,
+                channel=args.channel,
+                duration_s=args.duration,
+                max_routers=args.max_routers,
+            )
 
         if args.command == "replay":
             if not args.csv_file.is_file():
