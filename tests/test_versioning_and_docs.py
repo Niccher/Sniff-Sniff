@@ -51,11 +51,30 @@ A paragraph with **bold**, *italic*, `inline_code`, and [Arch](docs/architecture
         self.assertNotIn("javascript:alert", rendered)
         self.assertIn("&lt;script&gt;", rendered)
 
+    def test_markdown_table_escaped_pipes_and_row_padding(self) -> None:
+        md = """| Endpoint | Method | Purpose |
+| :--- | :--- | :--- |
+| `/api/network?sweep=0\\|1` | `GET` | Local NIC telemetry and LAN hosts |
+| `/api/watchlist` | `GET \\| POST` | Toggle watched APs (`add\\|remove\\|clear`) |
+"""
+        rendered = render_markdown_to_html(md)
+        self.assertIn("/api/network?sweep=0|1", rendered)
+        self.assertIn("GET | POST", rendered)
+        self.assertIn("add|remove|clear", rendered)
+        self.assertNotIn("\\|", rendered)
+        # Ensure each row still has exactly 3 cells (no broken 4-column split)
+        self.assertEqual(rendered.count("<td>"), 6)
+
     def test_load_all_allowlisted_docs_and_fallback_unknown_slug(self) -> None:
+        slugs = {p.slug for p in DOC_CATALOG}
+        self.assertIn("esp32", slugs)
         for page in DOC_CATALOG:
             loaded = load_doc_page(page.slug)
             self.assertEqual(loaded["slug"], page.slug)
             self.assertGreater(len(loaded["html"]), 50)
+            # Ensure README quickstart table doesn't leak raw backslash-pipes
+            if page.slug == "quickstart":
+                self.assertNotIn("sweep=0\\", loaded["html"])
 
         fallback = load_doc_page("../../etc/passwd")
         self.assertEqual(fallback["slug"], "quickstart")

@@ -154,6 +154,32 @@ SSID 1 : Porpoise
         self.assertEqual(w_aps[0].rssi_dbm, -55)
         self.assertEqual(w_aps[0].freq_mhz, 2442)
 
+    def test_laptop_sensor_auto_failover_switches_interface(self) -> None:
+        import threading
+        from unittest import mock
+
+        from sniff_sniff.sensors.base import Sample
+        from sniff_sniff.sensors.laptop import LaptopWifiSensor
+
+        stop = threading.Event()
+        with mock.patch("sniff_sniff.sensors.laptop.sys.platform", "linux"):
+            sensor = LaptopWifiSensor("wlp2s0", 0.3, stop, enable_ping=False)
+            sample = Sample(rssi=-48.0, timestamp=100.0, ssid="BackupNet")
+            with (
+                mock.patch(
+                    "sniff_sniff.sensors.laptop.discover_wireless_interfaces",
+                    return_value=["wlp2s0", "wlan1"],
+                ),
+                mock.patch.object(sensor, "_poll_linux", return_value=sample),
+            ):
+                switched = sensor._try_failover_interface()
+                self.assertEqual(switched, "wlan1")
+                self.assertEqual(sensor.interface, "wlan1")
+                self.assertEqual(sensor.label, "Laptop (wlan1)")
+                latest, online, _ = sensor.read_latest()
+                self.assertEqual(latest, sample)
+                self.assertTrue(online)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -86,12 +86,37 @@ class TestWebDashboardApi(unittest.TestCase):
             code, _ = self._request("GET", asset)
             self.assertEqual(code, 200, f"Expected 200 for {asset}")
 
-        # Verify cache-busting query string, theme toggle, chipset banner & live footer
+        # Verify cache-busting query string, theme toggle, chipset banner, favicon, 2D room grid & logs modal
         self.assertNotIn("{{ASSET_VERSION}}", html)
         self.assertNotIn("{{COMMIT_HASH}}", html)
         self.assertIn("Commit", html)
         self.assertIn("btnThemeToggle", html)
         self.assertIn("chipsetVerdictBanner", html)
+        self.assertIn('rel="icon"', html)
+        self.assertIn("roomGridCanvas", html)
+        self.assertIn("logsModal", html)
+
+        # Verify SVG & ICO favicon routes
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        try:
+            conn.request("GET", "/favicon.svg")
+            res = conn.getresponse()
+            svg_body = res.read().decode("utf-8")
+            self.assertEqual(res.status, 200)
+            self.assertIn("image/svg+xml", res.getheader("Content-Type", ""))
+            self.assertIn("<svg", svg_body)
+        finally:
+            conn.close()
+
+        ico_code, _ = self._request("GET", "/favicon.ico")
+        self.assertEqual(ico_code, 200)
+
+        # Verify live system logs API endpoint
+        logs_code, logs_text = self._request("GET", "/api/logs?level=ALL&limit=50")
+        self.assertEqual(logs_code, 200)
+        logs_payload = json.loads(logs_text)
+        self.assertIn("logs", logs_payload)
+        self.assertIsInstance(logs_payload["logs"], list)
 
         # Verify static traversal is blocked
         bad_code, _ = self._request("GET", "/vendor/../../pyproject.toml")
