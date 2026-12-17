@@ -7,13 +7,20 @@ import importlib.resources
 import json
 import mimetypes
 import queue
+import signal
+import sys
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from sniff_sniff.logging_utils import get_logger, get_ring_buffer
+from sniff_sniff.logging_utils import (
+    format_session_summary,
+    get_logger,
+    get_ring_buffer,
+    should_use_color,
+)
 from sniff_sniff.runtime import MonitoringRuntime
 from sniff_sniff.storage.logger import list_sessions, load_session_series, resolve_safe_session_path
 from sniff_sniff.versioning import get_build_info
@@ -500,11 +507,26 @@ def serve_dashboard(
         except Exception:
             pass
 
+    def _on_sigterm(_sig: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    prev_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
         pass
     finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
         server.shutdown()
         server.server_close()
         runtime.stop()
+        summary = runtime.build_session_summary(endpoint_label=f"Web Dashboard :{actual_port}")
+        if runtime.config.log_json:
+            log.info("Session summary: %s", json.dumps(summary))
+        else:
+            use_color = should_use_color(
+                sys.stdout,
+                no_color=runtime.config.no_color,
+                force_color=runtime.config.force_color,
+            )
+            print(format_session_summary(summary, use_color=use_color), flush=True)

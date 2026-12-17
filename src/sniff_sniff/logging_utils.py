@@ -204,3 +204,97 @@ def configure_logging(
             pass
 
     return root_logger
+
+
+def format_duration_human(seconds: float) -> str:
+    """Format elapsed seconds into a human-friendly string like `14m 32s` or `1h 04m 12s`."""
+    total = max(0, int(round(seconds)))
+    hrs, rem = divmod(total, 3600)
+    mins, secs = divmod(rem, 60)
+    if hrs > 0:
+        return f"{hrs}h {mins:02d}m {secs:02d}s"
+    if mins > 0:
+        return f"{mins}m {secs:02d}s"
+    return f"{seconds:.1f}s"
+
+
+def format_session_summary(summary: dict[str, Any], *, use_color: bool = True) -> str:
+    """Render a clear, scannable shutdown summary for both `./sniff run` and `./sniff cli`."""
+    c_cyan = ANSI_CYAN if use_color else ""
+    c_bold = ANSI_BOLD if use_color else ""
+    c_dim = ANSI_DIM if use_color else ""
+    c_green = ANSI_GREEN if use_color else ""
+    c_yellow = ANSI_YELLOW if use_color else ""
+    c_reset = ANSI_RESET if use_color else ""
+
+    bar = "=" * 66
+    kpis = summary.get("kpis", {})
+    mode = str(summary.get("mode", "auto")).upper()
+    endpoint = str(summary.get("endpoint_label", "")).strip()
+    mode_line = f"{mode} ({endpoint})" if endpoint else mode
+    duration = format_duration_human(float(summary.get("duration_s", 0.0)))
+    started = summary.get("started_at", "--:--:--")
+    ended = summary.get("ended_at", "--:--:--")
+
+    lines = [
+        "",
+        f"{c_cyan}{bar}{c_reset}",
+        f"{c_bold}  Sniff Sniff v{summary.get('version', '?')} ({summary.get('commit_hash', 'dev')}) — Session Summary{c_reset}",
+        f"{c_cyan}{bar}{c_reset}",
+        f"  Mode:              {c_bold}{mode_line}{c_reset}",
+        f"  Time Run:          {c_green}{duration}{c_reset} {c_dim}({started} -> {ended}){c_reset}",
+        f"  Motion Activity:   {kpis.get('total_motion_events', 0)} triggers · "
+        f"Active Time: {kpis.get('active_time_pct', 0.0):.1f}% · "
+        f"Peak Δ: {kpis.get('peak_delta_db', 0.0):.1f} dB",
+        f"  Markers Dropped:   {summary.get('markers_count', 0)} bookmark(s)",
+    ]
+
+    sensors = summary.get("sensors", [])
+    lines.append("")
+    lines.append(f"  {c_bold}Receivers Monitored ({len(sensors)}):{c_reset}")
+    if sensors:
+        for s in sensors:
+            avg_txt = f"avg {s['avg_rssi']:.1f} dBm" if s.get("avg_rssi") is not None else "avg --"
+            lines.append(
+                f"    • {s['label']:<24} {s['samples_seen']:,} samples · "
+                f"{s['motion_count']} triggers · {s['recalibrated_count']} auto-settle · {avg_txt}"
+            )
+    else:
+        lines.append(f"    {c_dim}(none — standby mode){c_reset}")
+
+    adb_devs = summary.get("adb_devices", [])
+    adb_parts: list[str] = []
+    for d in adb_devs:
+        model_suffix = f" {d['model']}" if d.get("model") else ""
+        adb_parts.append(f"{d['serial']} [{d['transport']}{model_suffix}]")
+    adb_str = f"{len(adb_devs)} ({', '.join(adb_parts)})" if adb_parts else "0"
+    subnet = summary.get("subnet_cidr")
+    lan_txt = f"{summary.get('lan_hosts_count', 0)} host(s)" + (f" on {subnet}" if subnet else "")
+    ap_txt = (
+        f"{summary.get('nearby_aps_count', 0)} AP(s) scanned · "
+        f"{summary.get('watched_aps_count', 0)} Watched Neighbor AP(s)"
+    )
+
+    lines.extend(
+        [
+            "",
+            f"  {c_bold}Network & RF Instances Discovered:{c_reset}",
+            f"    • ADB Devices Seen:      {adb_str}",
+            f"    • LAN Hosts Discovered:  {lan_txt}",
+            f"    • Nearby Wi-Fi APs:      {ap_txt}",
+        ]
+    )
+
+    csv_path = summary.get("csv_log_path")
+    app_log = summary.get("app_log_path")
+    if csv_path or app_log:
+        lines.append("")
+        lines.append(f"  {c_bold}Saved Files:{c_reset}")
+        if csv_path:
+            kb = max(1, round(int(summary.get("csv_log_bytes", 0)) / 1024))
+            lines.append(f"    • CSV Trace:             {c_yellow}{csv_path}{c_reset} ({kb} KB)")
+        if app_log:
+            lines.append(f"    • App Log:               {app_log}")
+
+    lines.append(f"{c_cyan}{bar}{c_reset}")
+    return "\n".join(lines)

@@ -17,7 +17,7 @@ from sniff_sniff.config import AppConfig, RunMode
 from sniff_sniff.doctor import format_doctor_report, run_doctor
 from sniff_sniff.dsp.fusion import RoomSnapshot
 from sniff_sniff.installer import build_portable_pyz, install_service, uninstall_service
-from sniff_sniff.logging_utils import configure_logging, should_use_color
+from sniff_sniff.logging_utils import configure_logging, format_session_summary, should_use_color
 from sniff_sniff.runtime import MonitoringRuntime
 from sniff_sniff.sensors.adb_discover import discover_lan_adb_devices, parse_port_list
 from sniff_sniff.sensors.android_adb import discover_online_adb_targets
@@ -209,17 +209,8 @@ def _run_terminal_loop(
         runtime.stop()
 
     if not json_lines:
-        print("\n--- Session Summary ---")
-        print(f"Mode:     {runtime.effective_mode}")
-        print(f"Duration: {time.time() - start:.1f}s")
-        for det in runtime.fusion.detectors:
-            s = det.snapshot
-            print(
-                f"  {s.label}: {s.samples_seen} samples, "
-                f"{s.motion_count} motion triggers, {s.recalibrated_count} auto-recalibrations"
-            )
-        if runtime.logger.current_path:
-            print(f"CSV log:  {runtime.logger.current_path}")
+        summary = runtime.build_session_summary(endpoint_label="Terminal CLI")
+        print(format_session_summary(summary, use_color=use_color))
     return 0
 
 

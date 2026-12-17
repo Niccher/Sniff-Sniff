@@ -6,6 +6,7 @@ import queue
 import threading
 import time
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -65,11 +66,15 @@ class MonitoringRuntime:
         self._last_sample_ts: dict[str, float] = {}
         self._latest_snapshot: RoomSnapshot | None = None
         self._start_time = 0.0
+        self._started_at_str = datetime.now().strftime("%H:%M:%S")
         self._loop_thread: threading.Thread | None = None
         self._replay_sensors: list[CsvReplaySensor] = []
         self._cached_lan_devices: list[dict[str, Any]] = []
         self._cached_aps: list[dict[str, Any]] = []
         self._adb_targets_used: list[str] = []
+        self._peak_lan_hosts = 0
+        self._peak_nearby_aps = 0
+        self._adb_devices_seen: dict[str, str] = {}
 
         if sensors is not None:
             self.sensors = list(sensors)
@@ -516,18 +521,22 @@ class MonitoringRuntime:
             phone_ips=phone_ips,
         )
         lan_dicts = [d.to_dict() for d in devices]
+        adb_online = discover_online_adb_targets()
         with self._lock:
             self.network_card = card
             if "laptop" in self.sensor_stickers:
                 self.sensor_stickers["laptop"] = [s.to_dict() for s in card.stickers]
             self._cached_lan_devices = lan_dicts
+            self._peak_lan_hosts = max(self._peak_lan_hosts, len(lan_dicts))
+            for s, m in adb_online:
+                self._adb_devices_seen[s] = m
             phones = {sid: hw.to_dict() for sid, hw in self.phone_hardware.items()}
         return {
             "network_card": card.to_dict(),
             "phones": phones,
             "adb_devices": [
                 {"serial": s, "model": m, "transport": "tcp" if ":" in s else "usb"}
-                for s, m in discover_online_adb_targets()
+                for s, m in adb_online
             ],
             "lan_devices": lan_dicts,
         }
@@ -572,6 +581,7 @@ class MonitoringRuntime:
             )
         with self._lock:
             self._cached_aps = rows[:40]
+            self._peak_nearby_aps = max(self._peak_nearby_aps, len(self._cached_aps))
             return list(self._cached_aps)
 
     def subscribe(self) -> queue.Queue[dict[str, Any]]:
@@ -616,6 +626,67 @@ class MonitoringRuntime:
                 "nearby_aps": list(self._cached_aps),
                 "watchlist": self.ap_watcher.list_items(),
             }
+
+    def build_session_summary(self, *, endpoint_label: str = "") -> dict[str, Any]:
+        """Collect complete runtime, motion, discovered-instance, and file metrics for shutdown output."""
+        now = time.time()
+        elapsed = 0.0 if self._start_time == 0.0 else max(0.0, now - self._start_time)
+        build = get_build_info()
+        with self._lock:
+            kpis = self._compute_kpis_locked(elapsed)
+            sensors_summary = [
+                {
+                    "sensor_id": det.sensor_id,
+                    "label": det.snapshot.label,
+                    "samples_seen": det.snapshot.samples_seen,
+                    "motion_count": det.snapshot.motion_count,
+                    "recalibrated_count": det.snapshot.recalibrated_count,
+                    "avg_rssi": det.snapshot.avg_rssi,
+                }
+                for det in self.fusion.detectors
+            ]
+            adb_seen = dict(self._adb_devices_seen)
+            for serial in self._adb_targets_used:
+                adb_seen.setdefault(serial, "")
+            lan_count = max(self._peak_lan_hosts, len(self._cached_lan_devices))
+            ap_count = max(self._peak_nearby_aps, len(self._cached_aps))
+            watched_count = len(self.ap_watcher.list_items())
+            markers_count = len(self._markers)
+            subnet_cidr = self.network_card.subnet_cidr
+
+        csv_path = self.logger.current_path
+        csv_bytes = csv_path.stat().st_size if (csv_path and csv_path.is_file()) else 0
+        app_log_name = "sniff_app.jsonl" if self.config.log_json else "sniff_app.log"
+        app_log_candidate = self.config.log_dir / app_log_name
+        app_log_path = str(app_log_candidate) if (self.config.enable_logging and app_log_candidate.is_file()) else None
+
+        return {
+            "version": build.version,
+            "commit_hash": build.commit_hash,
+            "mode": self.effective_mode,
+            "endpoint_label": endpoint_label,
+            "started_at": self._started_at_str,
+            "ended_at": datetime.now().strftime("%H:%M:%S"),
+            "duration_s": round(elapsed, 1),
+            "kpis": kpis,
+            "markers_count": markers_count,
+            "sensors": sensors_summary,
+            "adb_devices": [
+                {
+                    "serial": serial,
+                    "model": model.replace("_", " ") if model else "",
+                    "transport": "TCP" if ":" in serial else "USB",
+                }
+                for serial, model in sorted(adb_seen.items())
+            ],
+            "lan_hosts_count": lan_count,
+            "subnet_cidr": subnet_cidr,
+            "nearby_aps_count": ap_count,
+            "watched_aps_count": watched_count,
+            "csv_log_path": str(csv_path) if csv_path else None,
+            "csv_log_bytes": csv_bytes,
+            "app_log_path": app_log_path,
+        }
 
     def stop(self) -> None:
         self.stop_event.set()
