@@ -17,6 +17,9 @@
         <span class="badge rounded-pill text-bg-secondary">Docs</span>
       </a>
       <div class="d-flex align-items-center gap-2">
+        <button class="btn btn-sm btn-outline-secondary" type="button" id="btnDocsTheme" title="Toggle Dark/Light theme">
+          <i class="bi bi-sun-fill" id="docsThemeIcon"></i>
+        </button>
         <a href="/" class="btn btn-sm btn-primary">
           <i class="bi bi-activity me-1"></i>Back to Live Dashboard
         </a>
@@ -68,5 +71,26 @@
   </footer>
 
   <script src="/vendor/bootstrap/bootstrap.bundle.min.js?v={{ASSET_VERSION}}"></script>
+  <script>
+    (() => {
+      const KEY = "sniff_theme_v1";
+      const icon = document.getElementById("docsThemeIcon");
+      const btn = document.getElementById("btnDocsTheme");
+      function apply(theme) {
+        document.documentElement.setAttribute("data-bs-theme", theme);
+        if (icon) icon.className = theme === "light" ? "bi bi-moon-stars-fill" : "bi bi-sun-fill";
+      }
+      let cur = "dark";
+      try { cur = localStorage.getItem(KEY) || "dark"; } catch (_) {}
+      apply(cur);
+      if (btn) {
+        btn.addEventListener("click", () => {
+          cur = cur === "dark" ? "light" : "dark";
+          try { localStorage.setItem(KEY, cur); } catch (_) {}
+          apply(cur);
+        });
+      }
+    })();
+  </script>
 </body>
 </html>

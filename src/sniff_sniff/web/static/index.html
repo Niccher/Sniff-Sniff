@@ -55,6 +55,11 @@
           <i class="bi bi-book me-1"></i>Docs
         </button>
 
+        <button class="btn btn-sm btn-outline-secondary" type="button" id="btnThemeToggle"
+                data-bs-toggle="tooltip" data-bs-title="Switch between Dark and Light theme">
+          <i class="bi bi-sun-fill" id="themeIcon"></i>
+        </button>
+
         <button class="btn btn-sm btn-outline-secondary" type="button" id="btnHelpPopover"
                 data-bs-toggle="popover" data-bs-placement="bottom" data-bs-trigger="focus"
                 data-bs-title="How Wi-Fi RSSI Sensing Works"
@@ -67,6 +72,23 @@
 
   <!-- Main Single-Page Container -->
   <main class="container-fluid px-3 px-lg-4 py-3 sniff-container flex-grow-1">
+
+    <!-- 0. Wi-Fi Sensing Chipset Compatibility Banner -->
+    <section class="alert alert-info alert-dismissible fade show d-none mb-3 py-2 px-3 small" role="alert" id="chipsetVerdictBanner">
+      <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 pe-4">
+        <div>
+          <span class="badge text-bg-info me-2" id="verdictBadge">Checking chipset…</span>
+          <strong id="verdictHeadline">Evaluating local Wi-Fi sensing hardware…</strong>
+          <div class="mt-1" id="verdictMessage"></div>
+          <div class="text-body-secondary mt-1" id="verdictHint"></div>
+        </div>
+        <button class="btn btn-sm btn-outline-secondary flex-shrink-0" type="button"
+                data-bs-toggle="modal" data-bs-target="#nicModal">
+          <i class="bi bi-motherboard me-1"></i>Inspect Card
+        </button>
+      </div>
+      <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </section>
 
     <!-- 1. Room Activity Banner + Session KPI Summary -->
     <section class="card sniff-banner state-offline mb-3" id="roomBanner">

@@ -1,19 +1,48 @@
-/* Sniff Sniff — Bootstrap 5 Dark Theme Refinements */
+/* Sniff Sniff — Bootstrap 5 Dark & Light Theme Styles */
 
-:root {
+:root,
+[data-bs-theme="dark"] {
   --sniff-bg: #0b1120;
+  --sniff-nav: rgba(11, 17, 32, 0.94);
   --sniff-card: #111827;
+  --sniff-card-hdr: rgba(30, 41, 59, 0.45);
+  --sniff-tile: #0b1322;
   --sniff-canvas: #070c18;
   --sniff-border: #253348;
+  --sniff-footer: rgba(11, 17, 32, 0.9);
+  --sniff-code-bg: #070c18;
+  --sniff-code-fg: #e2e8f0;
+  --sniff-inline-bg: rgba(56, 189, 248, 0.12);
+  --sniff-inline-fg: #7dd3fc;
+  --sniff-motion-grad: linear-gradient(135deg, #251019 0%, #111827 100%);
+  --sniff-pill-bg: #0b1120;
+  --sniff-text-strong: #f8fafc;
+}
+
+[data-bs-theme="light"] {
+  --sniff-bg: #f1f5f9;
+  --sniff-nav: rgba(255, 255, 255, 0.95);
+  --sniff-card: #ffffff;
+  --sniff-card-hdr: #f8fafc;
+  --sniff-tile: #f8fafc;
+  --sniff-canvas: #f8fafc;
+  --sniff-border: #cbd5e1;
+  --sniff-footer: #ffffff;
+  --sniff-code-bg: #f8fafc;
+  --sniff-code-fg: #0f172a;
+  --sniff-inline-bg: rgba(2, 132, 199, 0.1);
+  --sniff-inline-fg: #0369a1;
+  --sniff-motion-grad: linear-gradient(135deg, #fee2e2 0%, #ffffff 100%);
+  --sniff-pill-bg: #ffffff;
+  --sniff-text-strong: #0f172a;
 }
 
 body {
   background-color: var(--sniff-bg);
-  color: #f1f5f9;
 }
 
 .sniff-navbar {
-  background-color: rgba(11, 17, 32, 0.94);
+  background-color: var(--sniff-nav);
   backdrop-filter: blur(8px);
 }
 
@@ -29,7 +58,7 @@ body {
 }
 
 .sniff-card .card-header {
-  background-color: rgba(30, 41, 59, 0.45);
+  background-color: var(--sniff-card-hdr);
   border-bottom-color: var(--sniff-border);
 }
 
@@ -59,38 +88,38 @@ body {
 }
 
 .sniff-banner.state-still {
-  border-color: rgba(16, 185, 129, 0.55);
+  border-color: rgba(16, 185, 129, 0.65);
 }
 
 .sniff-banner.state-still h2 {
-  color: #34d399;
+  color: #10b981;
 }
 
 .sniff-banner.state-calibrating {
-  border-color: rgba(234, 179, 8, 0.55);
+  border-color: rgba(234, 179, 8, 0.65);
 }
 
 .sniff-banner.state-calibrating h2 {
-  color: #fde047;
+  color: #d97706;
 }
 
 .sniff-banner.state-motion {
   border-color: rgba(239, 68, 68, 0.9);
-  box-shadow: 0 0 24px rgba(239, 68, 68, 0.22);
-  background: linear-gradient(135deg, #251019 0%, #111827 100%);
+  box-shadow: 0 0 24px rgba(239, 68, 68, 0.2);
+  background: var(--sniff-motion-grad);
 }
 
 .sniff-banner.state-motion h2 {
-  color: #f87171;
+  color: #ef4444;
 }
 
 .sniff-banner.state-offline h2 {
-  color: #94a3b8;
+  color: #64748b;
 }
 
 .sniff-progress {
   height: 10px;
-  background-color: rgba(148, 163, 184, 0.16);
+  background-color: rgba(148, 163, 184, 0.2);
 }
 
 .intensity-gradient {
@@ -100,8 +129,8 @@ body {
 
 /* KPI Tiles */
 .kpi-tile {
-  background-color: #0c1424;
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  background-color: var(--sniff-tile);
+  border: 1px solid var(--sniff-border);
   border-radius: 0.65rem;
   padding: 0.5rem 0.7rem;
 }
@@ -109,12 +138,12 @@ body {
 .kpi-label {
   display: block;
   font-size: 0.72rem;
-  color: #94a3b8;
+  color: var(--bs-secondary-color);
 }
 
 .kpi-val {
   font-size: 1rem;
-  color: #f8fafc;
+  color: var(--sniff-text-strong);
 }
 
 /* Live Canvas */
@@ -130,7 +159,7 @@ canvas {
   display: block;
   border-radius: 0.65rem;
   background-color: var(--sniff-canvas);
-  border: 1px solid #1e293b;
+  border: 1px solid var(--sniff-border);
 }
 
 /* Mini Motion Activity Heatmap Strip */
@@ -140,8 +169,8 @@ canvas {
   height: 14px;
   padding: 2px;
   border-radius: 6px;
-  background-color: #070c18;
-  border: 1px solid #1e293b;
+  background-color: var(--sniff-canvas);
+  border: 1px solid var(--sniff-border);
   overflow: hidden;
 }
 
@@ -154,7 +183,7 @@ canvas {
 .heat-still { background-color: #10b981; }
 .heat-motion { background-color: #ef4444; }
 .heat-calibrating { background-color: #eab308; }
-.heat-offline { background-color: #475569; }
+.heat-offline { background-color: #64748b; }
 
 .heat-key {
   display: inline-block;
@@ -178,8 +207,8 @@ canvas {
 }
 
 .metric-box {
-  background-color: #0b1322;
-  border: 1px solid rgba(148, 163, 184, 0.12);
+  background-color: var(--sniff-tile);
+  border: 1px solid var(--sniff-border);
   border-radius: 0.55rem;
   padding: 0.45rem;
   text-align: center;
@@ -188,12 +217,13 @@ canvas {
 .metric-box .label {
   display: block;
   font-size: 0.7rem;
-  color: #94a3b8;
+  color: var(--bs-secondary-color);
 }
 
 .metric-box .val {
   font-size: 0.98rem;
   font-weight: 700;
+  color: var(--sniff-text-strong);
 }
 
 .sticker-badge {
@@ -227,19 +257,19 @@ canvas {
 }
 
 .sniff-footer {
-  background-color: rgba(11, 17, 32, 0.9);
+  background-color: var(--sniff-footer);
 }
 
 .doc-pre {
-  background-color: #070c18;
-  color: #e2e8f0;
+  background-color: var(--sniff-code-bg);
+  color: var(--sniff-code-fg);
   font-size: 0.85rem;
   overflow-x: auto;
 }
 
 .doc-inline-code {
-  background-color: rgba(56, 189, 248, 0.12);
-  color: #7dd3fc;
+  background-color: var(--sniff-inline-bg);
+  color: var(--sniff-inline-fg);
   padding: 0.1rem 0.35rem;
   border-radius: 0.3rem;
 }
@@ -259,7 +289,7 @@ canvas {
 }
 
 .rf-node {
-  background-color: #0b1322;
+  background-color: var(--sniff-tile);
   border: 1px solid var(--sniff-border);
   border-radius: 0.65rem;
   padding: 0.5rem 0.75rem;
@@ -286,7 +316,7 @@ canvas {
   top: 50%;
   height: 3px;
   border-radius: 2px;
-  background-color: #475569;
+  background-color: #64748b;
   transform: translateY(-50%);
 }
 
@@ -310,12 +340,12 @@ canvas {
   font-size: 0.74rem;
   padding: 0.15rem 0.55rem;
   border-radius: 999px;
-  background-color: #0b1120;
+  background-color: var(--sniff-pill-bg);
   border: 1px solid var(--sniff-border);
 }
 
 .watch-chip {
-  background-color: #0b1322;
+  background-color: var(--sniff-tile);
   border: 1px solid var(--sniff-border);
   border-radius: 0.55rem;
   padding: 0.45rem 0.6rem;
@@ -323,6 +353,12 @@ canvas {
 
 .watch-chip.is-motion {
   border-color: rgba(239, 68, 68, 0.85);
+}
+
+/* Light-mode sticky table header polish */
+[data-bs-theme="light"] .table-dark.sticky-top {
+  --bs-table-bg: #e2e8f0;
+  --bs-table-color: #0f172a;
 }
 
 @keyframes rfPulse {

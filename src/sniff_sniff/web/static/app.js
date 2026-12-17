@@ -11,9 +11,11 @@
    *    active Tooltip instances first.
    */
 
-  const PALETTE = ["#38bdf8", "#f59e0b", "#a78bfa", "#34d399", "#fb7185"];
+  const PALETTE_DARK = ["#38bdf8", "#f59e0b", "#a78bfa", "#34d399", "#fb7185"];
+  const PALETTE_LIGHT = ["#0284c7", "#d97706", "#7c3aed", "#059669", "#e11d48"];
   const MAX_POINTS = 180;
   const CUSTOM_LABELS_KEY = "sniff_custom_labels_v1";
+  const THEME_KEY = "sniff_theme_v1";
 
   function loadCustomLabels() {
     try {
@@ -63,6 +65,13 @@
     connDot: document.getElementById("connDot"),
     modeBadge: document.getElementById("modeBadge"),
     navVersionBadge: document.getElementById("navVersionBadge"),
+    btnThemeToggle: document.getElementById("btnThemeToggle"),
+    themeIcon: document.getElementById("themeIcon"),
+    chipsetVerdictBanner: document.getElementById("chipsetVerdictBanner"),
+    verdictBadge: document.getElementById("verdictBadge"),
+    verdictHeadline: document.getElementById("verdictHeadline"),
+    verdictMessage: document.getElementById("verdictMessage"),
+    verdictHint: document.getElementById("verdictHint"),
     viewFilterGroup: document.getElementById("viewFilterGroup"),
     roomBanner: document.getElementById("roomBanner"),
     roomStateText: document.getElementById("roomStateText"),
@@ -198,9 +207,27 @@
     return tr;
   }
 
+  function isLightTheme() {
+    return document.documentElement.getAttribute("data-bs-theme") === "light";
+  }
+
+  function applyTheme(theme) {
+    const normalized = theme === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-bs-theme", normalized);
+    if (el.themeIcon) {
+      el.themeIcon.className = normalized === "light" ? "bi bi-moon-stars-fill" : "bi bi-sun-fill";
+    }
+    try {
+      window.localStorage.setItem(THEME_KEY, normalized);
+    } catch (_) {}
+    drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
+    if (state.replayData) drawChart(el.replayChart, state.replayData.pts, state.replayData.sids);
+  }
+
   function sensorColor(sensorId) {
+    const palette = isLightTheme() ? PALETTE_LIGHT : PALETTE_DARK;
     const idx = Math.max(0, state.sensorOrder.indexOf(sensorId));
-    return PALETTE[idx % PALETTE.length];
+    return palette[idx % palette.length];
   }
 
   function matchesFilter(sensor) {
@@ -792,7 +819,8 @@
     const plotW = Math.max(10, W - pad.left - pad.right);
     const plotH = Math.max(10, H - pad.top - pad.bottom);
 
-    ctx.fillStyle = "#070c18";
+    const light = isLightTheme();
+    ctx.fillStyle = light ? "#f8fafc" : "#070c18";
     ctx.fillRect(0, 0, W, H);
 
     let yMin = Infinity;
@@ -826,8 +854,8 @@
       points.length <= 1 ? pad.left + plotW : pad.left + (i / (points.length - 1)) * plotW;
     const toY = (v) => pad.top + ((yMax - v) / Math.max(1, yMax - yMin)) * plotH;
 
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
-    ctx.fillStyle = "#94a3b8";
+    ctx.strokeStyle = light ? "rgba(15, 23, 42, 0.10)" : "rgba(148, 163, 184, 0.14)";
+    ctx.fillStyle = light ? "#475569" : "#94a3b8";
     ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.lineWidth = 1;
     for (let k = 0; k <= 4; k++) {
@@ -941,9 +969,21 @@
     }
   }
 
+  function renderChipsetVerdict(verdict) {
+    if (!verdict || !el.chipsetVerdictBanner) return;
+    const variant = verdict.alert_variant || "info";
+    el.chipsetVerdictBanner.className = `alert alert-${variant} alert-dismissible fade show mb-3 py-2 px-3 small`;
+    el.verdictBadge.className = `badge text-bg-${variant} me-2`;
+    el.verdictBadge.textContent = verdict.badge_text || "Hardware Status";
+    el.verdictHeadline.textContent = verdict.headline || "";
+    el.verdictMessage.textContent = verdict.message || "";
+    el.verdictHint.textContent = verdict.upgrade_hint ? `Tip: ${verdict.upgrade_hint}` : "";
+  }
+
   function renderNetworkCard(card) {
     if (!card) return;
     state.networkCard = card;
+    if (card.verdict) renderChipsetVerdict(card.verdict);
 
     disposeTooltips(el.nicStickersInline);
     disposeTooltips(el.nicModalStickers);
@@ -1695,7 +1735,19 @@
     if (state.replayData) drawChart(el.replayChart, state.replayData.pts, state.replayData.sids);
   });
 
+  if (el.btnThemeToggle) {
+    el.btnThemeToggle.addEventListener("click", () => {
+      const next = isLightTheme() ? "dark" : "light";
+      applyTheme(next);
+      showToast(`Switched to ${next} theme`);
+    });
+  }
+
   // Boot
+  try {
+    const savedTheme = window.localStorage.getItem(THEME_KEY);
+    if (savedTheme === "light" || savedTheme === "dark") applyTheme(savedTheme);
+  } catch (_) {}
   initTooltips(document);
   connectStream();
   refreshNetworkInventory(false);
