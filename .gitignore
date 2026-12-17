@@ -1,27 +1,61 @@
-# Python caches & packaging
+# ==============================================================================
+# Sniff Sniff — .gitignore
+# ==============================================================================
+
+# Python bytecode, packaging, and virtual environments
 __pycache__/
 *.py[cod]
 *$py.class
+*.so
+*.egg
 *.egg-info/
 .eggs/
 build/
 dist/
+sdist/
+wheels/
+pip-wheel-metadata/
 .venv/
 venv/
+env/
+.python-version
 
-# Tool caches
+# Test, lint, and type-check caches
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
+.hypothesis/
+.tox/
+.nox/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
 
-# Local runtime logs (contains private home SSIDs/BSSIDs/RSSI traces)
+# Local runtime captures & Wi-Fi telemetry
+# (Protects private home SSIDs, BSSIDs, MAC addresses, and LAN inventories)
 logs/
 *.log
+*.meta.json
+*.csv
+!tests/fixtures/*.csv
+*.pcap
+*.pcapng
+*.cap
 
-# OS / editor artifacts
-.DS_Store
-Thumbs.db
+# Environment variables and local credentials/keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Editor and OS artifacts
 .vscode/
 .idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
