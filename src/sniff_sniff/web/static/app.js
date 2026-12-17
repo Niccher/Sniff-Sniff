@@ -15,21 +15,22 @@
   const PALETTE_LIGHT = ["#0284c7", "#d97706", "#7c3aed", "#059669", "#e11d48"];
   const MAX_POINTS = 180;
   const CUSTOM_LABELS_KEY = "sniff_custom_labels_v1";
+  const ROOM_LAYOUT_KEY = "sniff_room_layout_v1";
   const THEME_KEY = "sniff_theme_v1";
 
-  function loadCustomLabels() {
+  function loadJsonStorage(key, fallback) {
     try {
-      const raw = window.localStorage.getItem(CUSTOM_LABELS_KEY);
-      const parsed = raw ? JSON.parse(raw) : {};
-      return parsed && typeof parsed === "object" ? parsed : {};
+      const raw = window.localStorage.getItem(key);
+      const parsed = raw ? JSON.parse(raw) : fallback;
+      return parsed && typeof parsed === "object" ? parsed : fallback;
     } catch (_) {
-      return {};
+      return fallback;
     }
   }
 
-  function saveCustomLabels(map) {
+  function saveJsonStorage(key, value) {
     try {
-      window.localStorage.setItem(CUSTOM_LABELS_KEY, JSON.stringify(map));
+      window.localStorage.setItem(key, JSON.stringify(value));
     } catch (_) {}
   }
 
@@ -42,7 +43,12 @@
     sensorStickers: {},
     latestSensors: [],
     latestById: {},
-    customLabels: loadCustomLabels(),
+    customLabels: loadJsonStorage(CUSTOM_LABELS_KEY, {}),
+    roomLayout: loadJsonStorage(ROOM_LAYOUT_KEY, {}),
+    roomMapMode: "grid", // "grid" | "list"
+    draggingNodeId: null,
+    logLevelFilter: "ALL",
+    logPollTimer: null,
     sensorCardSignature: "",
     sensorCardRefs: new Map(),
     rfMapSignature: "",
@@ -87,7 +93,16 @@
     chartLegend: document.getElementById("chartLegend"),
     signalChart: document.getElementById("signalChart"),
     heatmapStrip: document.getElementById("heatmapStrip"),
+    roomGridWrap: document.getElementById("roomGridWrap"),
+    roomGridCanvas: document.getElementById("roomGridCanvas"),
+    btnMapGrid: document.getElementById("btnMapGrid"),
+    btnMapList: document.getElementById("btnMapList"),
+    btnResetRoomLayout: document.getElementById("btnResetRoomLayout"),
     rfMapContainer: document.getElementById("rfMapContainer"),
+    logsModal: document.getElementById("logsModal"),
+    logLevelGroup: document.getElementById("logLevelGroup"),
+    btnRefreshLogs: document.getElementById("btnRefreshLogs"),
+    logsConsole: document.getElementById("logsConsole"),
     sensorGrid: document.getElementById("sensorGrid"),
     btnRecalibrate: document.getElementById("btnRecalibrate"),
     btnPause: document.getElementById("btnPause"),
@@ -221,6 +236,7 @@
       window.localStorage.setItem(THEME_KEY, normalized);
     } catch (_) {}
     drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
+    drawRoomGridCanvas();
     if (state.replayData) drawChart(el.replayChart, state.replayData.pts, state.replayData.sids);
   }
 
@@ -280,7 +296,7 @@
       delete state.customLabels[sensorId];
       showToast("Reset receiver name to default");
     }
-    saveCustomLabels(state.customLabels);
+    saveJsonStorage(CUSTOM_LABELS_KEY, state.customLabels);
     state.sensorCardSignature = "";
     state.rfMapSignature = "";
     redrawLive();
@@ -335,6 +351,7 @@
         empty.className = "text-secondary small";
         empty.textContent = "No active receivers matching the current filter.";
         el.rfMapContainer.appendChild(empty);
+        drawRoomGridCanvas();
         return;
       }
 
@@ -402,6 +419,250 @@
           : s.state === "CALIBRATING"
           ? "rf-link-line rf-calibrating"
           : "rf-link-line";
+    }
+    drawRoomGridCanvas();
+  }
+
+  function getRoomNodes() {
+    const visible = (state.latestSensors || []).filter(matchesFilter);
+    const routerSsid =
+      (visible.find((s) => s.ssid)?.ssid) || state.networkCard?.ssid || "Wi-Fi Router";
+
+    const defaults = {
+      router: { x: 0.5, y: 0.19 },
+      laptop: { x: 0.25, y: 0.74 },
+      phone: { x: 0.75, y: 0.74 },
+      esp32_csi: { x: 0.5, y: 0.8 },
+    };
+
+    const nodes = [
+      {
+        id: "router",
+        kind: "router",
+        label: routerSsid,
+        sub: state.networkCard?.band
+          ? `${state.networkCard.band}${state.networkCard.channel ? ` · Ch ${state.networkCard.channel}` : ""}`
+          : "AP",
+        x: state.roomLayout.router?.x ?? defaults.router.x,
+        y: state.roomLayout.router?.y ?? defaults.router.y,
+        state: "ROUTER",
+        intensity: 0,
+      },
+    ];
+
+    visible.forEach((s, idx) => {
+      const fallback = defaults[s.sensor_id] || {
+        x: Math.min(0.85, 0.22 + idx * 0.26),
+        y: 0.74,
+      };
+      const pos = state.roomLayout[s.sensor_id] || fallback;
+      nodes.push({
+        id: s.sensor_id,
+        kind: s.kind,
+        label: displaySensorLabel(s),
+        sub: `${formatVal(s.rssi, " dBm")} · Δ${formatVal(s.delta, " dB")}`,
+        x: pos.x,
+        y: pos.y,
+        state: s.state,
+        intensity: s.intensity || 0,
+      });
+    });
+
+    (state.watchlist || []).slice(0, 4).forEach((w, idx) => {
+      const wid = `watch_${w.bssid}`;
+      const pos = state.roomLayout[wid] || {
+        x: idx % 2 === 0 ? 0.1 : 0.9,
+        y: 0.34 + Math.floor(idx / 2) * 0.26,
+      };
+      nodes.push({
+        id: wid,
+        kind: "watch",
+        label: w.ssid || w.bssid,
+        sub: `${formatVal(w.rssi, " dBm")} · ${w.state}`,
+        x: pos.x,
+        y: pos.y,
+        state: w.state,
+        intensity: w.state === "MOTION" ? 85 : 10,
+      });
+    });
+
+    return nodes;
+  }
+
+  function drawRoomGridCanvas() {
+    const canvas = el.roomGridCanvas;
+    if (!canvas || state.roomMapMode !== "grid") return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+
+    const W = rect.width;
+    const H = rect.height;
+    const light = isLightTheme();
+
+    // Background + subtle architectural floorplan grid
+    ctx.fillStyle = light ? "#f8fafc" : "#070c18";
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = light ? "rgba(15, 23, 42, 0.06)" : "rgba(148, 163, 184, 0.08)";
+    ctx.lineWidth = 1;
+    const step = 28;
+    for (let x = step; x < W; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+      ctx.stroke();
+    }
+    for (let y = step; y < H; y += step) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+
+    const nodes = getRoomNodes();
+    const router = nodes[0];
+    const rx = router.x * W;
+    const ry = router.y * H;
+
+    // Draw Fresnel-zone ellipses between Router and every receiver node
+    for (const node of nodes.slice(1)) {
+      const nx = node.x * W;
+      const ny = node.y * H;
+      const mx = (rx + nx) / 2;
+      const my = (ry + ny) / 2;
+      const dist = Math.hypot(nx - rx, ny - ry);
+      const angle = Math.atan2(ny - ry, nx - rx);
+      const isMotion = node.state === "MOTION";
+      const isStill = node.state === "STILL";
+      const isCal = node.state === "CALIBRATING";
+
+      const fillCol = isMotion
+        ? `rgba(239, 68, 68, ${0.18 + Math.min(0.28, (node.intensity / 100) * 0.25)})`
+        : isStill
+        ? "rgba(16, 185, 129, 0.12)"
+        : isCal
+        ? "rgba(234, 179, 8, 0.12)"
+        : "rgba(100, 116, 139, 0.10)";
+      const strokeCol = isMotion
+        ? "#ef4444"
+        : isStill
+        ? "#10b981"
+        : isCal
+        ? "#eab308"
+        : "#64748b";
+
+      // Translucent Fresnel ellipse
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.max(12, dist * 0.48), Math.max(12, Math.min(34, dist * 0.18)), 0, 0, Math.PI * 2);
+      ctx.fillStyle = fillCol;
+      ctx.fill();
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = isMotion ? 2.2 : 1.2;
+      ctx.setLineDash(node.kind === "watch" ? [4, 4] : []);
+      ctx.stroke();
+      ctx.restore();
+
+      // Center line
+      ctx.save();
+      ctx.strokeStyle = strokeCol;
+      ctx.globalAlpha = 0.65;
+      ctx.lineWidth = isMotion ? 2.4 : 1.4;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(nx, ny);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw draggable device nodes
+    for (const node of nodes) {
+      const nx = node.x * W;
+      const ny = node.y * H;
+      const isRouter = node.id === "router";
+      const color = isRouter
+        ? "#0ea5e9"
+        : node.kind === "watch"
+        ? "#a78bfa"
+        : sensorColor(node.id);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(nx, ny, isRouter ? 16 : 14, 0, Math.PI * 2);
+      ctx.fillStyle = light ? "#ffffff" : "#111827";
+      ctx.fill();
+      ctx.lineWidth = node.state === "MOTION" ? 3 : 2.2;
+      ctx.strokeStyle = node.state === "MOTION" ? "#ef4444" : color;
+      ctx.stroke();
+
+      // Inner glyph dot
+      ctx.beginPath();
+      ctx.arc(nx, ny, 5, 0, Math.PI * 2);
+      ctx.fillStyle = node.state === "MOTION" ? "#ef4444" : color;
+      ctx.fill();
+
+      // Labels
+      ctx.font = "600 11px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = light ? "#0f172a" : "#f1f5f9";
+      ctx.fillText(node.label.slice(0, 22), nx, ny + 29);
+
+      ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillStyle = light ? "#475569" : "#94a3b8";
+      ctx.fillText(node.sub, nx, ny + 42);
+      ctx.restore();
+    }
+  }
+
+  async function loadSystemLogs() {
+    if (!el.logsConsole) return;
+    try {
+      const res = await fetch(`/api/logs?level=${encodeURIComponent(state.logLevelFilter)}&limit=150`);
+      const data = await res.json();
+      const logs = data.logs || [];
+      el.logsConsole.textContent = "";
+      if (logs.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "text-secondary p-2";
+        empty.textContent = `No ${state.logLevelFilter} log entries recorded yet.`;
+        el.logsConsole.appendChild(empty);
+        return;
+      }
+
+      const levelColor = {
+        DEBUG: "text-secondary",
+        INFO: "text-info",
+        MOTION: "text-danger fw-bold",
+        WARNING: "text-warning",
+        ERROR: "text-danger fw-bold",
+      };
+
+      for (const entry of logs.slice().reverse()) {
+        const row = document.createElement("div");
+        row.className = "log-line";
+        const ts = document.createElement("span");
+        ts.className = "text-secondary me-2";
+        ts.textContent = entry.ts;
+        const lvl = document.createElement("span");
+        lvl.className = `${levelColor[entry.level] || "text-info"} me-2`;
+        lvl.textContent = `[${entry.level}]`;
+        const comp = document.createElement("span");
+        comp.className = "text-secondary me-2";
+        comp.textContent = `${entry.component}:`;
+        const msg = document.createElement("span");
+        msg.textContent = entry.message;
+        row.append(ts, lvl, comp, msg);
+        el.logsConsole.appendChild(row);
+      }
+    } catch (_) {
+      // Ignore transient log fetch errors
     }
   }
 
@@ -1146,6 +1407,7 @@
 
     if (state.watchlist.length === 0) {
       el.watchlistPanel.classList.add("d-none");
+      drawRoomGridCanvas();
       return;
     }
 
@@ -1190,6 +1452,7 @@
       el.watchlistGrid.appendChild(col);
     }
     initTooltips(el.watchlistGrid);
+    drawRoomGridCanvas();
   }
 
   async function toggleWatchAp(bssid, ssid, currentlyWatched) {
@@ -1455,8 +1718,10 @@
     if (state.history.length > 0) {
       const latest = state.history[state.history.length - 1].raw;
       renderBanner(latest);
-      renderRfLinkMap(latest.sensors);
       renderSensors(latest.sensors);
+      renderRfLinkMap(latest.sensors);
+    } else {
+      drawRoomGridCanvas();
     }
     drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
     renderHeatmap();
@@ -1512,8 +1777,10 @@
     renderEvents();
     if (status.latest) {
       renderBanner(status.latest);
-      renderRfLinkMap(status.latest.sensors);
       renderSensors(status.latest.sensors);
+      renderRfLinkMap(status.latest.sensors);
+    } else {
+      drawRoomGridCanvas();
     }
     drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
     renderHeatmap();
@@ -1732,8 +1999,119 @@
 
   window.addEventListener("resize", () => {
     drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
+    drawRoomGridCanvas();
     if (state.replayData) drawChart(el.replayChart, state.replayData.pts, state.replayData.sids);
   });
+
+  function setRoomMapMode(mode) {
+    state.roomMapMode = mode === "list" ? "list" : "grid";
+    const isGrid = state.roomMapMode === "grid";
+    if (el.roomGridWrap) el.roomGridWrap.classList.toggle("d-none", !isGrid);
+    if (el.rfMapContainer) el.rfMapContainer.classList.toggle("d-none", isGrid);
+    if (el.btnMapGrid) {
+      el.btnMapGrid.classList.toggle("btn-primary", isGrid);
+      el.btnMapGrid.classList.toggle("active", isGrid);
+      el.btnMapGrid.classList.toggle("btn-outline-secondary", !isGrid);
+    }
+    if (el.btnMapList) {
+      el.btnMapList.classList.toggle("btn-primary", !isGrid);
+      el.btnMapList.classList.toggle("active", !isGrid);
+      el.btnMapList.classList.toggle("btn-outline-secondary", isGrid);
+    }
+    if (isGrid) drawRoomGridCanvas();
+  }
+
+  if (el.btnMapGrid) el.btnMapGrid.addEventListener("click", () => setRoomMapMode("grid"));
+  if (el.btnMapList) el.btnMapList.addEventListener("click", () => setRoomMapMode("list"));
+  if (el.btnResetRoomLayout) {
+    el.btnResetRoomLayout.addEventListener("click", () => {
+      state.roomLayout = {};
+      saveJsonStorage(ROOM_LAYOUT_KEY, state.roomLayout);
+      drawRoomGridCanvas();
+      showToast("Reset 2D room floorplan layout");
+    });
+  }
+
+  if (el.roomGridCanvas) {
+    const canvasCoords = (evt) => {
+      const rect = el.roomGridCanvas.getBoundingClientRect();
+      return {
+        x: evt.clientX - rect.left,
+        y: evt.clientY - rect.top,
+        w: rect.width || 1,
+        h: rect.height || 1,
+      };
+    };
+
+    el.roomGridCanvas.addEventListener("pointerdown", (evt) => {
+      const pt = canvasCoords(evt);
+      const nodes = getRoomNodes();
+      let hit = null;
+      for (const n of nodes) {
+        const dist = Math.hypot(pt.x - n.x * pt.w, pt.y - n.y * pt.h);
+        if (dist <= 24) {
+          hit = n;
+          break;
+        }
+      }
+      if (!hit) return;
+      state.draggingNodeId = hit.id;
+      el.roomGridCanvas.classList.add("is-dragging");
+      try {
+        el.roomGridCanvas.setPointerCapture(evt.pointerId);
+      } catch (_) {}
+    });
+
+    el.roomGridCanvas.addEventListener("pointermove", (evt) => {
+      if (!state.draggingNodeId) return;
+      const pt = canvasCoords(evt);
+      const nx = Math.max(0.06, Math.min(0.94, pt.x / pt.w));
+      const ny = Math.max(0.10, Math.min(0.84, pt.y / pt.h));
+      state.roomLayout[state.draggingNodeId] = { x: nx, y: ny };
+      drawRoomGridCanvas();
+    });
+
+    const endDrag = (evt) => {
+      if (!state.draggingNodeId) return;
+      state.draggingNodeId = null;
+      el.roomGridCanvas.classList.remove("is-dragging");
+      saveJsonStorage(ROOM_LAYOUT_KEY, state.roomLayout);
+      try {
+        el.roomGridCanvas.releasePointerCapture(evt.pointerId);
+      } catch (_) {}
+    };
+    el.roomGridCanvas.addEventListener("pointerup", endDrag);
+    el.roomGridCanvas.addEventListener("pointercancel", endDrag);
+  }
+
+  if (el.logLevelGroup) {
+    el.logLevelGroup.querySelectorAll("button[data-log-level]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.logLevelFilter = btn.getAttribute("data-log-level") || "ALL";
+        el.logLevelGroup.querySelectorAll("button").forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle("btn-primary", active);
+          b.classList.toggle("active", active);
+          b.classList.toggle("btn-outline-secondary", !active);
+        });
+        loadSystemLogs();
+      });
+    });
+  }
+  if (el.btnRefreshLogs) el.btnRefreshLogs.addEventListener("click", loadSystemLogs);
+  if (el.logsModal) {
+    el.logsModal.addEventListener("shown.bs.modal", () => {
+      loadSystemLogs();
+      if (state.logPollTimer) window.clearInterval(state.logPollTimer);
+      state.logPollTimer = window.setInterval(loadSystemLogs, 2500);
+    });
+    el.logsModal.addEventListener("hidden.bs.modal", () => {
+      if (state.logPollTimer) {
+        window.clearInterval(state.logPollTimer);
+        state.logPollTimer = null;
+      }
+    });
+  }
 
   if (el.btnThemeToggle) {
     el.btnThemeToggle.addEventListener("click", () => {

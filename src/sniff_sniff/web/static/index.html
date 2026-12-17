@@ -50,6 +50,11 @@
           <i class="bi bi-motherboard me-1"></i>NIC Details
         </button>
 
+        <button class="btn btn-sm btn-outline-secondary" type="button" id="btnOpenLogs"
+                data-bs-toggle="modal" data-bs-target="#logsModal">
+          <i class="bi bi-terminal me-1"></i>Logs
+        </button>
+
         <button class="btn btn-sm btn-outline-secondary" type="button"
                 data-bs-toggle="offcanvas" data-bs-target="#docsOffcanvas" aria-controls="docsOffcanvas"
                 data-bs-toggle-tip="tooltip">
@@ -215,19 +220,38 @@
       </div>
     </section>
 
-    <!-- 2b. Visual RF Link Topology (Mini Room Map with Editable Room Labels) -->
+    <!-- 2b. Visual 2D Room Activity Grid ("Wi-Fi Camera") & RF Link Map -->
     <section class="card sniff-card mb-3">
       <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <h6 class="mb-0 d-flex align-items-center gap-2">
-          <i class="bi bi-diagram-3 text-info"></i>
-          <span>Live RF Link Map</span>
-        </h6>
-        <small class="text-secondary">
-          Click <i class="bi bi-pencil"></i> on any receiver to assign a custom room label (saved locally)
-        </small>
+        <div>
+          <h6 class="mb-0 d-flex align-items-center gap-2">
+            <i class="bi bi-grid-3x3-gap text-info"></i>
+            <span>2D Room RF Vision &amp; Link Map</span>
+          </h6>
+          <small class="text-secondary">
+            Drag Router / Laptop / Phone nodes to match your room layout · Glowing Fresnel corridors show where motion crosses
+          </small>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <div class="btn-group btn-group-sm" role="group" aria-label="Room map view toggle">
+            <button type="button" class="btn btn-primary active" id="btnMapGrid">
+              <i class="bi bi-bounding-box me-1"></i>2D Room Grid
+            </button>
+            <button type="button" class="btn btn-outline-secondary" id="btnMapList">
+              <i class="bi bi-diagram-3 me-1"></i>Link List
+            </button>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnResetRoomLayout"
+                  data-bs-toggle="tooltip" data-bs-title="Reset node positions on the 2D floorplan">
+            <i class="bi bi-arrow-counterclockwise"></i>
+          </button>
+        </div>
       </div>
       <div class="card-body py-3">
-        <div class="rf-map-grid" id="rfMapContainer">
+        <div class="room-canvas-wrap" id="roomGridWrap">
+          <canvas id="roomGridCanvas" aria-label="Interactive 2D Room RF Activity Grid"></canvas>
+        </div>
+        <div class="rf-map-grid d-none" id="rfMapContainer">
           <div class="text-secondary small">Waiting for active RF links…</div>
         </div>
       </div>
@@ -616,6 +640,37 @@
             <canvas id="replayChart" aria-label="Saved CSV session waveform"></canvas>
           </div>
           <p class="small text-secondary mt-2 mb-0" id="replayMeta"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 6: Live System & Service Logs Viewer (/api/logs) -->
+  <div class="modal fade" id="logsModal" tabindex="-1" aria-labelledby="logsModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="logsModalLabel">
+            <i class="bi bi-terminal text-info me-2"></i>Live System &amp; Motion Logs
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div class="btn-group btn-group-sm" role="group" id="logLevelGroup" aria-label="Log level filter">
+              <button type="button" class="btn btn-primary active" data-level="ALL">ALL</button>
+              <button type="button" class="btn btn-outline-secondary" data-level="MOTION">MOTION</button>
+              <button type="button" class="btn btn-outline-secondary" data-level="INFO">INFO</button>
+              <button type="button" class="btn btn-outline-secondary" data-level="WARNING">WARN</button>
+              <button type="button" class="btn btn-outline-secondary" data-level="ERROR">ERROR</button>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-info" id="btnRefreshLogs">
+              <i class="bi bi-arrow-repeat me-1"></i>Refresh Logs
+            </button>
+          </div>
+          <div class="log-console rounded p-2 border border-secondary-subtle font-monospace small" id="logsConsole">
+            <div class="text-secondary">Loading application logs…</div>
+          </div>
         </div>
       </div>
     </div>

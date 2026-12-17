@@ -355,6 +355,35 @@ canvas {
   border-color: rgba(239, 68, 68, 0.85);
 }
 
+/* Interactive 2D Room Activity Grid */
+.room-canvas-wrap {
+  width: 100%;
+  height: 250px;
+  position: relative;
+}
+
+#roomGridCanvas {
+  cursor: grab;
+  touch-action: none;
+}
+
+#roomGridCanvas.dragging {
+  cursor: grabbing;
+}
+
+/* Live System Logs Console */
+.log-console {
+  background-color: var(--sniff-canvas);
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.log-line {
+  padding: 2px 4px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+  word-break: break-word;
+}
+
 /* Light-mode sticky table header polish */
 [data-bs-theme="light"] .table-dark.sticky-top {
   --bs-table-bg: #e2e8f0;
