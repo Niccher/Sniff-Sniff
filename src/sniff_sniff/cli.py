@@ -16,6 +16,7 @@ from sniff_sniff import __version__
 from sniff_sniff.config import AppConfig, RunMode
 from sniff_sniff.doctor import format_doctor_report, run_doctor
 from sniff_sniff.dsp.fusion import RoomSnapshot
+from sniff_sniff.installer import build_portable_pyz, install_service, uninstall_service
 from sniff_sniff.logging_utils import configure_logging, should_use_color
 from sniff_sniff.runtime import MonitoringRuntime
 from sniff_sniff.sensors.adb_discover import discover_lan_adb_devices, parse_port_list
@@ -378,6 +379,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_mon.add_argument("--duration", type=float, default=0.0, help="Auto-stop after N seconds (0 = until Ctrl+C)")
     p_mon.add_argument("--max-routers", type=int, default=15, help="Max routers tracked simultaneously (default: 15)")
 
+    # install-service (Linux .desktop + user systemd service)
+    p_ins = sub.add_parser(
+        "install-service",
+        help="Install Linux desktop app launcher (.desktop) and/or user systemd background service",
+    )
+    p_ins.add_argument("--desktop", action="store_true", help="Install ~/.local/share/applications/sniff-sniff.desktop")
+    p_ins.add_argument("--systemd", action="store_true", help="Install and enable ~/.config/systemd/user/sniff-sniff.service")
+    p_ins.add_argument("--port", type=int, default=8765, help="Dashboard port (default: 8765)")
+    p_ins.add_argument("--mode", choices=("auto", "laptop", "phone", "hybrid"), default="auto")
+    p_ins.add_argument("--dry-run", action="store_true", help="Preview generated files without writing")
+
+    # uninstall-service
+    p_unins = sub.add_parser("uninstall-service", help="Remove installed .desktop launcher and user systemd service")
+    p_unins.add_argument("--desktop-only", action="store_true")
+    p_unins.add_argument("--systemd-only", action="store_true")
+
+    # build-pyz (single-file portable zipapp)
+    p_pyz = sub.add_parser("build-pyz", help="Build a standalone single-file portable dist/sniff-sniff.pyz zipapp")
+    p_pyz.add_argument("-o", "--output", type=Path, default=None, help="Output .pyz file path")
+
     # replay
     p_rep = sub.add_parser("replay", help="Replay a recorded CSV log through the DSP detector (CLI or Web)")
     p_rep.add_argument("csv_file", type=Path, help="Path to a recorded CSV file")
@@ -448,6 +469,45 @@ def main(argv: Sequence[str] | None = None) -> int:
                 duration_s=args.duration,
                 max_routers=args.max_routers,
             )
+
+        if args.command == "install-service":
+            do_desktop = args.desktop or (not args.desktop and not args.systemd)
+            do_systemd = args.systemd
+            res = install_service(
+                desktop=do_desktop,
+                systemd=do_systemd,
+                port=args.port,
+                mode=args.mode,
+                dry_run=args.dry_run,
+            )
+            if args.dry_run:
+                for path_str, content in res["previews"].items():
+                    print(f"=== [DRY RUN] {path_str} ===\n{content}")
+            else:
+                for path_str in res["written"]:
+                    print(f"Installed: {path_str}")
+                for note in res["notes"]:
+                    print(f"Note: {note}")
+            return 0
+
+        if args.command == "uninstall-service":
+            removed = uninstall_service(
+                desktop=not args.systemd_only,
+                systemd=not args.desktop_only,
+            )
+            if removed:
+                for p in removed:
+                    print(f"Removed: {p}")
+            else:
+                print("No installed Sniff Sniff launcher or user service found.")
+            return 0
+
+        if args.command == "build-pyz":
+            out_path = build_portable_pyz(output_path=args.output)
+            size_kb = out_path.stat().st_size // 1024
+            print(f"Built portable zipapp: {out_path} ({size_kb} KB)")
+            print(f"Run anywhere with Python 3.12+: python3 {out_path}")
+            return 0
 
         if args.command == "replay":
             if not args.csv_file.is_file():

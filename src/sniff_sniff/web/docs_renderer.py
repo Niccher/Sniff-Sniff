@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import importlib.resources
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -215,11 +216,23 @@ def render_markdown_to_html(markdown_text: str) -> str:
 
 
 def load_doc_page(slug: str, *, repo_root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Load and render one allowlisted documentation page by slug."""
+    """Load and render one allowlisted documentation page (supports both repo and `.pyz` zipapp)."""
     page = next((p for p in DOC_CATALOG if p.slug == slug), DOC_CATALOG[0])
     target = repo_root / page.rel_path
+    raw_md: str | None = None
     if target.is_file():
         raw_md = target.read_text(encoding="utf-8")
+    else:
+        try:
+            bundled = importlib.resources.files("sniff_sniff.web").joinpath(
+                "bundled_docs", Path(page.rel_path).name
+            )
+            if bundled.is_file():
+                raw_md = bundled.read_text(encoding="utf-8")
+        except Exception:
+            raw_md = None
+
+    if raw_md is not None:
         rendered = render_markdown_to_html(raw_md)
     else:
         rendered = f'<div class="alert alert-warning">Documentation file <code>{html.escape(page.rel_path)}</code> was not found.</div>'

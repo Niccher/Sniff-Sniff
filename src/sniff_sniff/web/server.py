@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import importlib.resources
 import json
 import mimetypes
 import queue
@@ -19,6 +20,32 @@ from sniff_sniff.versioning import get_build_info
 from sniff_sniff.web.docs_renderer import load_doc_page
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def _read_static_bytes(rel_path: str) -> bytes | None:
+    """Read a static asset safely from filesystem or inside a `.pyz` zipapp via importlib.resources."""
+    clean = rel_path.lstrip("/")
+    parts = [p for p in clean.split("/") if p]
+    if not parts or any(p in (".", "..") or "\\" in p for p in parts):
+        raise ValueError("Unsafe static asset path")
+
+    # Prefer importlib.resources so both filesystem and compressed .pyz archives work seamlessly
+    try:
+        res = importlib.resources.files("sniff_sniff.web").joinpath("static", *parts)
+        if res.is_file():
+            return res.read_bytes()
+    except Exception:
+        pass
+
+    root = STATIC_DIR.resolve()
+    target = (root / Path(*parts)).resolve()
+    try:
+        target.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("Path traversal blocked") from exc
+    if target.is_file():
+        return target.read_bytes()
+    return None
 
 EXTRA_MIME_TYPES: dict[str, str] = {
     ".css": "text/css; charset=utf-8",
@@ -73,7 +100,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _render_template(self, template_name: str, replacements: dict[str, str]) -> str:
-        raw = (STATIC_DIR / template_name).read_text(encoding="utf-8")
+        raw_bytes = _read_static_bytes(template_name)
+        if raw_bytes is None:
+            raise FileNotFoundError(template_name)
+        raw = raw_bytes.decode("utf-8")
         for key, value in replacements.items():
             raw = raw.replace(f"{{{{{key}}}}}", value)
         return raw
@@ -121,24 +151,22 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self._send_html(rendered)
 
     def _send_static(self, rel_path: str) -> None:
-        """Safely serve a file strictly contained inside STATIC_DIR (supports nested vendor/)."""
-        root = STATIC_DIR.resolve()
-        target = (root / rel_path.lstrip("/")).resolve()
+        """Safely serve a file strictly contained inside static assets (works in `.pyz` too)."""
         try:
-            target.relative_to(root)
+            data = _read_static_bytes(rel_path)
         except ValueError:
             self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
             return
-        if not target.is_file():
+        if data is None:
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             return
 
-        content_type = EXTRA_MIME_TYPES.get(target.suffix.lower())
+        suffix = Path(rel_path).suffix.lower()
+        content_type = EXTRA_MIME_TYPES.get(suffix)
         if not content_type:
-            guessed, _ = mimetypes.guess_type(target.name)
+            guessed, _ = mimetypes.guess_type(Path(rel_path).name)
             content_type = guessed or "application/octet-stream"
 
-        data = target.read_bytes()
         cache_header = "public, max-age=86400" if "/vendor/" in f"/{rel_path}" else "no-cache"
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
