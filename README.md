@@ -43,7 +43,7 @@ At runtime, Sniff Sniff interacts with:
 | **Web Dashboard UI** | Bootstrap 5.3.3 + Bootstrap Icons 1.11.3 (vendored locally) + Vanilla ES6 + HTML5 `<canvas>` | 100% offline LAN single-page UI with Dark/Light themes, 2D Room Activity Grid, Plain/Tech presence labels, live Sensitivity Margin Gauge, offline SVG QR, and zero `innerHTML`. |
 | **Logging & Packaging** | `logging_utils.py` (`NO_COLOR` ANSI / JSONL / 5 MB rotating / ring buffer) + `zipapp` (`installer.py`) | Structured terminal/file logs feeding `/api/logs`, rootless Linux `.desktop` + user `systemd` installer, and standalone `.pyz` builds. |
 | **Documentation Portal** | In-app `docs_renderer.py` (`/docs`), OpenAPI 3.0.3 (`/api/openapi.yaml`), and `mkdocs.yml` | Dual-audience Markdown documentation served both offline inside the app and via Material for MkDocs. |
-| **Testing & Quality** | `unittest` / `pytest`, `ruff`, `mypy --strict`, GitHub Actions (`.github/workflows/`) | Automated DSP, parser, binary Radiotap, ESP32 CSI, installer, live HTTP/SSE, and Markdown link-integrity test suite. |
+| **Testing & Quality** | `unittest` / `pytest`, `ruff`, `mypy --strict` | Automated DSP, parser, binary Radiotap, ESP32 CSI, installer, live HTTP/SSE, and Markdown link-integrity test suite (`./sniff test`). |
 
 ---
 

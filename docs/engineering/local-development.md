@@ -24,7 +24,7 @@ cd "Sniff Sniff"
 
 ## 2. Optional Dev Tooling (`ruff`, `mypy`, `pytest`, `mkdocs`)
 
-Create a local virtual environment (already gitignored) to run the exact linters used in GitHub Actions CI:
+Create a local virtual environment (already gitignored) to run optional static analysis and `pytest` locally:
 
 ```bash
 python3 -m venv .venv
