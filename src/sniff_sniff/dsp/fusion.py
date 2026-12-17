@@ -10,6 +10,23 @@ from typing import Any, Literal
 from sniff_sniff.dsp.detector import AdaptiveMotionDetector, DetectorSnapshot, EventKind
 
 RoomState = Literal["OFFLINE", "CALIBRATING", "STILL", "MOTION", "MULTI_PATH_MOTION"]
+PresenceState = Literal[
+    "NO_SIGNAL",
+    "LEARNING",
+    "CLEAR_EMPTY",
+    "OCCUPIED_QUIET",
+    "MOTION",
+    "ACTIVE_MULTI",
+]
+
+PRESENCE_LABELS: dict[PresenceState, str] = {
+    "NO_SIGNAL": "No Signal",
+    "LEARNING": "Learning Room…",
+    "CLEAR_EMPTY": "Clear / Likely Empty",
+    "OCCUPIED_QUIET": "Occupied / Quiet",
+    "MOTION": "Motion Detected",
+    "ACTIVE_MULTI": "Active Movement (All Zones)",
+}
 
 
 @dataclass(frozen=True)
@@ -49,12 +66,20 @@ class RoomSnapshot:
     active_motion_paths: list[str]
     sensors: list[dict[str, Any]]
     latest_event: dict[str, Any] | None = None
+    presence_state: PresenceState = "NO_SIGNAL"
+    presence_label: str = "No Signal"
+    quiet_for_s: float | None = None
+    occupancy_hold_s: float = 120.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "timestamp": self.timestamp,
             "elapsed_s": round(self.elapsed_s, 2),
             "room_state": self.room_state,
+            "presence_state": self.presence_state,
+            "presence_label": self.presence_label,
+            "quiet_for_s": None if self.quiet_for_s is None else round(self.quiet_for_s, 1),
+            "occupancy_hold_s": round(self.occupancy_hold_s, 1),
             "intensity": self.intensity,
             "active_motion_paths": self.active_motion_paths,
             "sensors": self.sensors,
@@ -65,9 +90,20 @@ class RoomSnapshot:
 class RoomFusionEngine:
     """Aggregates 1..N AdaptiveMotionDetectors into a unified room status."""
 
-    def __init__(self, max_events: int = 100) -> None:
+    def __init__(self, max_events: int = 100, *, occupancy_hold_s: float = 120.0) -> None:
         self._detectors: dict[str, AdaptiveMotionDetector] = {}
         self._events: deque[MotionEvent] = deque(maxlen=max_events)
+        self._occupancy_hold_s: float = max(15.0, min(3600.0, float(occupancy_hold_s)))
+        self._last_motion_elapsed_s: float | None = None
+
+    @property
+    def occupancy_hold_s(self) -> float:
+        return self._occupancy_hold_s
+
+    def set_occupancy_hold(self, seconds: float) -> float:
+        """Update the hold window (seconds) before Occupied/Quiet transitions to Clear/Likely Empty."""
+        self._occupancy_hold_s = max(15.0, min(3600.0, float(seconds)))
+        return self._occupancy_hold_s
 
     def register(self, detector: AdaptiveMotionDetector) -> None:
         self._detectors[detector.sensor_id] = detector
@@ -199,14 +235,32 @@ class RoomFusionEngine:
 
         if len(motion_paths) >= 2:
             room_state: RoomState = "MULTI_PATH_MOTION"
+            self._last_motion_elapsed_s = elapsed_s
+            presence_state: PresenceState = "ACTIVE_MULTI"
+            quiet_for_s: float | None = 0.0
         elif len(motion_paths) == 1:
             room_state = "MOTION"
+            self._last_motion_elapsed_s = elapsed_s
+            presence_state = "MOTION"
+            quiet_for_s = 0.0
         elif calibrating:
             room_state = "CALIBRATING"
+            presence_state = "LEARNING"
+            quiet_for_s = None
         elif still_any:
             room_state = "STILL"
+            if self._last_motion_elapsed_s is not None:
+                quiet_for_s = max(0.0, elapsed_s - self._last_motion_elapsed_s)
+                presence_state = (
+                    "OCCUPIED_QUIET" if quiet_for_s < self._occupancy_hold_s else "CLEAR_EMPTY"
+                )
+            else:
+                quiet_for_s = max(0.0, elapsed_s)
+                presence_state = "CLEAR_EMPTY"
         else:
             room_state = "OFFLINE"
+            presence_state = "NO_SIGNAL"
+            quiet_for_s = None
 
         max_intensity = max((s.intensity for s in snaps), default=0)
         return RoomSnapshot(
@@ -217,4 +271,8 @@ class RoomFusionEngine:
             active_motion_paths=motion_paths,
             sensors=[s.to_dict() for s in snaps],
             latest_event=latest_event.to_dict() if latest_event else None,
+            presence_state=presence_state,
+            presence_label=PRESENCE_LABELS[presence_state],
+            quiet_for_s=quiet_for_s,
+            occupancy_hold_s=self._occupancy_hold_s,
         )

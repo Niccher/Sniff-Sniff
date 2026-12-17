@@ -48,7 +48,7 @@ class MonitoringRuntime:
     ) -> None:
         self.config = config
         self.stop_event = threading.Event()
-        self.fusion = RoomFusionEngine(max_events=200)
+        self.fusion = RoomFusionEngine(max_events=200, occupancy_hold_s=config.occupancy_hold_s)
         self.sensors: list[BaseSensor] = []
         self.effective_mode: str = config.mode
         self.startup_notes: list[str] = []
@@ -497,8 +497,11 @@ class MonitoringRuntime:
         *,
         delta_enter: float | None = None,
         std_enter: float | None = None,
+        occupancy_hold_s: float | None = None,
     ) -> dict[str, dict[str, float]]:
         with self._lock:
+            if occupancy_hold_s is not None:
+                self.config.occupancy_hold_s = self.fusion.set_occupancy_hold(occupancy_hold_s)
             return self.fusion.update_thresholds_all(delta_enter=delta_enter, std_enter=std_enter)
 
     def refresh_network_inventory(self, *, active_sweep: bool = False) -> dict[str, Any]:
@@ -599,6 +602,7 @@ class MonitoringRuntime:
                     "delta_exit": first_prof.delta_exit,
                     "std_enter": first_prof.std_enter,
                     "std_exit": first_prof.std_exit,
+                    "occupancy_hold_s": self.fusion.occupancy_hold_s,
                 },
                 "kpis": self._compute_kpis_locked(elapsed),
                 "sensor_stickers": dict(self.sensor_stickers),

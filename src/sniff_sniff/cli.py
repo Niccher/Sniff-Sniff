@@ -276,6 +276,12 @@ def _add_common_sensor_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--force-color", action="store_true", help="Force ANSI terminal colors even when piped")
     parser.add_argument("--esp32-udp", type=int, default=None, help="Listen for ESP32-S3 CSI frames on UDP port (e.g. 5566)")
     parser.add_argument("--esp32-serial", default=None, help="Read ESP32-S3 CSI frames from serial port (e.g. /dev/ttyUSB0)")
+    parser.add_argument(
+        "--occupancy-hold",
+        type=float,
+        default=120.0,
+        help="Seconds to hold 'Occupied / Quiet' after motion before showing 'Clear / Likely Empty' (default: 120)",
+    )
 
 
 def _config_from_args(args: argparse.Namespace) -> AppConfig:
@@ -313,6 +319,7 @@ def _config_from_args(args: argparse.Namespace) -> AppConfig:
         force_color=bool(getattr(args, "force_color", False)),
         esp32_udp_port=getattr(args, "esp32_udp", None),
         esp32_serial=getattr(args, "esp32_serial", None),
+        occupancy_hold_s=float(getattr(args, "occupancy_hold", 120.0)),
     )
 
 

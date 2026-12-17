@@ -355,6 +355,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     raise ValueError("Empty configuration payload")
                 delta_enter = body.get("delta_enter")
                 std_enter = body.get("std_enter")
+                occupancy_hold_s = body.get("occupancy_hold_s")
                 if delta_enter is not None:
                     delta_enter = float(delta_enter)
                     if not (0.5 <= delta_enter <= 20.0):
@@ -363,11 +364,22 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     std_enter = float(std_enter)
                     if not (0.2 <= std_enter <= 10.0):
                         raise ValueError("std_enter must be between 0.2 and 10.0")
+                if occupancy_hold_s is not None:
+                    occupancy_hold_s = float(occupancy_hold_s)
+                    if not (15.0 <= occupancy_hold_s <= 3600.0):
+                        raise ValueError("occupancy_hold_s must be between 15 and 3600 seconds")
                 updated = self.server.runtime.update_thresholds(
                     delta_enter=delta_enter,
                     std_enter=std_enter,
+                    occupancy_hold_s=occupancy_hold_s,
                 )
-                self._send_json({"ok": True, "thresholds": updated})
+                self._send_json(
+                    {
+                        "ok": True,
+                        "thresholds": updated,
+                        "occupancy_hold_s": self.server.runtime.fusion.occupancy_hold_s,
+                    }
+                )
             except (ValueError, TypeError, json.JSONDecodeError) as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return

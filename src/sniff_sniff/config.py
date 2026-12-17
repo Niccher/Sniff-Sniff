@@ -128,6 +128,7 @@ class AppConfig:
     force_color: bool = False
     esp32_udp_port: int | None = None
     esp32_serial: str | None = None
+    occupancy_hold_s: float = 120.0
 
     def resolve_bind_host(self) -> str:
         """Bind loopback in standalone laptop mode unless --lan, hybrid, or phone mode is active."""
