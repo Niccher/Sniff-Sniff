@@ -102,6 +102,9 @@ class AppConfig:
     std_enter: float | None = None
     duration_s: float = 0.0
     no_clear: bool = False
+    notify_desktop: bool = False
+    webhook_url: str | None = None
+    alert_cooldown_s: float = 15.0
 
     def resolve_bind_host(self) -> str:
         """Bind loopback in standalone laptop mode unless --lan, hybrid, or phone mode is active."""

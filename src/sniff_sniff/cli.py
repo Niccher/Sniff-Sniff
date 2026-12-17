@@ -192,6 +192,14 @@ def _add_common_sensor_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--log-dir", type=Path, default=Path("logs"), help="Directory for CSV logs (default: logs)")
     parser.add_argument("--no-log", action="store_true", help="Disable CSV logging")
     parser.add_argument("--no-ping", action="store_true", help="Disable lightweight router keepalive pings")
+    parser.add_argument("--notify", action="store_true", help="Send desktop notifications via `notify-send` on motion")
+    parser.add_argument("--webhook", default=None, help="Optional http(s) webhook URL notified on motion")
+    parser.add_argument(
+        "--alert-cooldown",
+        type=float,
+        default=15.0,
+        help="Minimum seconds between desktop/webhook alerts (default: 15.0)",
+    )
 
 
 def _config_from_args(args: argparse.Namespace) -> AppConfig:
@@ -212,6 +220,9 @@ def _config_from_args(args: argparse.Namespace) -> AppConfig:
         std_enter=args.std_thresh,
         duration_s=float(getattr(args, "duration", 0.0)),
         no_clear=bool(getattr(args, "no_clear", False)),
+        notify_desktop=bool(getattr(args, "notify", False)),
+        webhook_url=getattr(args, "webhook", None),
+        alert_cooldown_s=float(getattr(args, "alert_cooldown", 15.0)),
     )
 
 

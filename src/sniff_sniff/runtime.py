@@ -9,6 +9,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from sniff_sniff.alerts import MotionNotifier
 from sniff_sniff.config import ANDROID_ADB_PROFILE, AppConfig, LAPTOP_PROFILE
 from sniff_sniff.doctor import detect_lan_ip, discover_wireless_interfaces
 from sniff_sniff.dsp.detector import AdaptiveMotionDetector
@@ -26,6 +27,7 @@ from sniff_sniff.sensors.laptop import LaptopWifiSensor, detect_gateway_ip
 from sniff_sniff.sensors.replay import CsvReplaySensor, detect_csv_sensor_columns
 from sniff_sniff.sensors.scanner import scan_android_aps, scan_laptop_aps
 from sniff_sniff.storage.logger import SessionLogger
+from sniff_sniff.versioning import get_build_info
 
 
 class MonitoringRuntime:
@@ -93,6 +95,11 @@ class MonitoringRuntime:
             enabled=config.enable_logging and (replay_csv is None),
             max_bytes=config.max_log_bytes,
             mode=self.effective_mode,
+        )
+        self.notifier = MotionNotifier(
+            desktop_enabled=config.notify_desktop,
+            webhook_url=config.webhook_url,
+            cooldown_s=config.alert_cooldown_s,
         )
 
     def _init_replay_sensors(self, csv_path: Path, *, speed: float, loop: bool) -> None:
@@ -257,6 +264,8 @@ class MonitoringRuntime:
                     )
                     if ev is not None:
                         latest_event = ev
+                        if ev.kind == "MOTION_START":
+                            self.notifier.notify(ev, now=now)
                 else:
                     self.fusion.mark_health(sensor.sensor_id, now, online=online, error=err)
 
@@ -393,6 +402,7 @@ class MonitoringRuntime:
             first_prof = detectors[0].profile if detectors else LAPTOP_PROFILE
             elapsed = 0.0 if self._start_time == 0.0 else (time.time() - self._start_time)
             return {
+                "build": get_build_info().to_dict(),
                 "mode": self.effective_mode,
                 "lan_ip": self.lan_ip,
                 "port": self.config.port,
