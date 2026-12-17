@@ -1,0 +1,346 @@
+"""Command-line entry point for Sniff Sniff (`run`, `cli`, `doctor`, `scan`, `replay`)."""
+
+from __future__ import annotations
+
+import argparse
+import math
+import signal
+import sys
+import time
+from collections.abc import Sequence
+from pathlib import Path
+
+from sniff_sniff import __version__
+from sniff_sniff.config import AppConfig, RunMode
+from sniff_sniff.doctor import format_doctor_report, run_doctor
+from sniff_sniff.dsp.fusion import RoomSnapshot
+from sniff_sniff.runtime import MonitoringRuntime
+from sniff_sniff.sensors.android_adb import discover_online_adb_targets
+from sniff_sniff.sensors.scanner import AccessPoint, scan_android_aps, scan_laptop_aps
+from sniff_sniff.web.server import serve_dashboard
+
+SPARK_CHARS = "▁▂▃▄▅▆▇█"
+ANSI_RESET = "\033[0m"
+ANSI_BOLD = "\033[1m"
+ANSI_DIM = "\033[2m"
+ANSI_GREEN = "\033[32m"
+ANSI_YELLOW = "\033[33m"
+ANSI_RED = "\033[31m"
+ANSI_CYAN = "\033[36m"
+
+
+def _make_sparkline(values: Sequence[float], width: int = 24) -> str:
+    if not values:
+        return " " * width
+    data = list(values)[-width:]
+    lo, hi = min(data), max(data)
+    span = max(hi - lo, 4.0)
+    mid = (hi + lo) / 2.0
+    lo = mid - span / 2.0
+    chars: list[str] = []
+    for val in data:
+        idx = int(round((val - lo) / span * (len(SPARK_CHARS) - 1)))
+        idx = max(0, min(len(SPARK_CHARS) - 1, idx))
+        chars.append(SPARK_CHARS[idx])
+    return "".join(chars).rjust(width)
+
+
+def _fmt(val: float | None, suffix: str = "") -> str:
+    if val is None or math.isnan(val):
+        return f"{'--':>7}"
+    return f"{val:6.1f}{suffix}"
+
+
+def _color_state(state: str, use_color: bool) -> str:
+    padded = f"{state:<11}"
+    if not use_color:
+        return padded
+    if state == "MOTION":
+        return f"{ANSI_BOLD}{ANSI_RED}{padded}{ANSI_RESET}"
+    if state == "STILL":
+        return f"{ANSI_GREEN}{padded}{ANSI_RESET}"
+    if state == "CALIBRATING":
+        return f"{ANSI_YELLOW}{padded}{ANSI_RESET}"
+    return f"{ANSI_DIM}{padded}{ANSI_RESET}"
+
+
+def _render_terminal_frame(
+    runtime: MonitoringRuntime,
+    snap: RoomSnapshot,
+    *,
+    use_color: bool,
+    clear_screen: bool,
+) -> str:
+    lines: list[str] = []
+    if clear_screen:
+        lines.append("\033[2J\033[H")
+
+    log_name = runtime.logger.current_path.name if runtime.logger.current_path else "off"
+    header = (
+        f"Sniff Sniff [{runtime.effective_mode.upper()}]  |  "
+        f"elapsed: {snap.elapsed_s:5.1f}s  |  room: {snap.room_state} ({snap.intensity}%)  |  log: {log_name}"
+    )
+    lines.append(f"{ANSI_BOLD}{ANSI_CYAN}{header}{ANSI_RESET}" if use_color else header)
+    lines.append("=" * 88)
+    lines.append(
+        f"{'Sensor':<22} {'RSSI':>8} {'Base':>8} {'Delta':>7} {'Jitter':>7}  {'State':<11}  Trend"
+    )
+    lines.append("-" * 88)
+
+    for det in runtime.fusion.detectors:
+        s = det.snapshot
+        spark = _make_sparkline(list(s.history), width=20)
+        lines.append(
+            f"{s.label[:22]:<22} "
+            f"{_fmt(s.rssi, 'dB'):>8} "
+            f"{_fmt(s.baseline, 'dB'):>8} "
+            f"{_fmt(s.delta):>7} "
+            f"{_fmt(s.std):>7}  "
+            f"{_color_state(s.state, use_color)}  [{spark}]"
+        )
+        if s.error:
+            lines.append(f"  └─ {s.error}")
+
+    lines.append("-" * 88)
+    if snap.active_motion_paths:
+        banner = f">>> MOTION DETECTED: {', '.join(snap.active_motion_paths)} <<<"
+        lines.append(f"{ANSI_BOLD}{ANSI_RED}{banner}{ANSI_RESET}" if use_color else banner)
+    elif snap.room_state == "CALIBRATING":
+        lines.append("Calibrating resting baseline… keep still for a few seconds.")
+    else:
+        lines.append("Room STILL. Walk between your router and a receiver to test.")
+    lines.append("Press Ctrl+C to stop.")
+    return "\n".join(lines)
+
+
+def _format_plain_line(snap: RoomSnapshot) -> str:
+    parts = [f"[{snap.elapsed_s:5.1f}s] Room={snap.room_state:<17}"]
+    for s in snap.sensors:
+        parts.append(
+            f"{s['sensor_id']}: {_fmt(s['rssi'], 'dB')} "
+            f"(base {_fmt(s['baseline'])}, Δ{_fmt(s['delta'])}, σ{_fmt(s['std'])}) {s['state']:<11}"
+        )
+    return " | ".join(parts)
+
+
+def _run_terminal_loop(runtime: MonitoringRuntime, *, duration_s: float, no_clear: bool) -> int:
+    def _on_sig(_sig: int, _frame: object) -> None:
+        runtime.stop_event.set()
+
+    signal.signal(signal.SIGINT, _on_sig)
+    signal.signal(signal.SIGTERM, _on_sig)
+
+    for note in runtime.startup_notes:
+        print(f"[info] {note}")
+
+    is_tty = sys.stdout.isatty()
+    clear_screen = is_tty and not no_clear
+    runtime.start_sensors()
+    start = time.time()
+
+    try:
+        while not runtime.stop_event.is_set():
+            snap = runtime.tick()
+            if clear_screen:
+                print(
+                    _render_terminal_frame(runtime, snap, use_color=True, clear_screen=True),
+                    flush=True,
+                )
+            else:
+                print(_format_plain_line(snap), flush=True)
+
+            if duration_s > 0 and snap.elapsed_s >= duration_s:
+                break
+            if runtime._replay_sensors and all(r.finished for r in runtime._replay_sensors):
+                break
+            runtime.stop_event.wait(runtime.config.interval_s)
+    finally:
+        runtime.stop()
+
+    print("\n--- Session Summary ---")
+    print(f"Mode:     {runtime.effective_mode}")
+    print(f"Duration: {time.time() - start:.1f}s")
+    for det in runtime.fusion.detectors:
+        s = det.snapshot
+        print(
+            f"  {s.label}: {s.samples_seen} samples, "
+            f"{s.motion_count} motion triggers, {s.recalibrated_count} auto-recalibrations"
+        )
+    if runtime.logger.current_path:
+        print(f"CSV log:  {runtime.logger.current_path}")
+    return 0
+
+
+def _add_common_sensor_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "laptop", "hybrid"),
+        default="auto",
+        help="Operating mode: standalone `laptop`, dual `hybrid`, or `auto` (default: auto)",
+    )
+    parser.add_argument("--interface", default=None, help="Linux Wi-Fi interface (auto-detected if omitted)")
+    parser.add_argument(
+        "--adb-target",
+        action="append",
+        default=[],
+        help="ADB serial or ip:port (repeatable for multiple phones)",
+    )
+    parser.add_argument("--adb-all", action="store_true", help="Attach all online ADB devices")
+    parser.add_argument("--interval", type=float, default=0.30, help="Sample interval in seconds (default: 0.30)")
+    parser.add_argument("--delta-thresh", type=float, default=None, help="Override Δ threshold (dB)")
+    parser.add_argument("--std-thresh", type=float, default=None, help="Override jitter σ threshold (dB)")
+    parser.add_argument("--log-dir", type=Path, default=Path("logs"), help="Directory for CSV logs (default: logs)")
+    parser.add_argument("--no-log", action="store_true", help="Disable CSV logging")
+    parser.add_argument("--no-ping", action="store_true", help="Disable lightweight router keepalive pings")
+
+
+def _config_from_args(args: argparse.Namespace) -> AppConfig:
+    mode: RunMode = args.mode
+    return AppConfig(
+        mode=mode,
+        interface=args.interface,
+        adb_targets=list(args.adb_target),
+        adb_all=bool(args.adb_all),
+        interval_s=args.interval,
+        host=getattr(args, "host", None),
+        port=getattr(args, "port", 8765),
+        lan=bool(getattr(args, "lan", False)),
+        log_dir=args.log_dir,
+        enable_logging=not bool(args.no_log),
+        enable_ping=not bool(args.no_ping),
+        delta_enter=args.delta_thresh,
+        std_enter=args.std_thresh,
+        duration_s=float(getattr(args, "duration", 0.0)),
+        no_clear=bool(getattr(args, "no_clear", False)),
+    )
+
+
+def _format_ap_table(aps: list[AccessPoint]) -> str:
+    if not aps:
+        return "No nearby Wi-Fi access points found."
+    lines = [
+        f"{'Source':<22} {'RSSI':>6} {'Freq':>6} {'BSSID':<19} {'SSID':<24} Security",
+        "-" * 96,
+    ]
+    for ap in aps:
+        lines.append(
+            f"{ap.source[:22]:<22} {ap.rssi_dbm:>4}dB {ap.freq_mhz:>5}M {ap.bssid:<19} {ap.ssid[:24]:<24} {ap.security}"
+        )
+    return "\n".join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="sniff-sniff",
+        description="Local-first Wi-Fi RSSI motion monitor and live web dashboard (Linux laptop + Android ADB).",
+    )
+    parser.add_argument("--version", action="version", version=f"sniff-sniff {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # doctor
+    p_doc = sub.add_parser("doctor", help="Inspect Wi-Fi hardware, ADB devices, LAN IP, and readiness")
+    p_doc.add_argument("--interface", default=None, help="Preferred wireless interface")
+    p_doc.add_argument("--port", type=int, default=8765, help="Web dashboard port for URL/firewall hints")
+
+    # run (web dashboard)
+    p_run = sub.add_parser("run", help="Start live local web dashboard for laptop and/or phone browsers")
+    _add_common_sensor_args(p_run)
+    p_run.add_argument("--host", default=None, help="Explicit bind address (default: 127.0.0.1 in laptop mode, 0.0.0.0 with --lan or hybrid)")
+    p_run.add_argument("--port", type=int, default=8765, help="HTTP port (default: 8765)")
+    p_run.add_argument("--lan", action="store_true", help="Bind 0.0.0.0 so phones on the LAN can open the dashboard")
+
+    # cli (terminal monitor)
+    p_cli = sub.add_parser("cli", help="Run live terminal dashboard (no web server)")
+    _add_common_sensor_args(p_cli)
+    p_cli.add_argument("--duration", type=float, default=0.0, help="Auto-stop after N seconds (0 = until Ctrl+C)")
+    p_cli.add_argument("--no-clear", action="store_true", help="Stream plain lines without clearing screen")
+
+    # scan (nearby APs)
+    p_scan = sub.add_parser("scan", help="Scan nearby Wi-Fi APs using laptop and/or connected Android phone")
+    p_scan.add_argument("--source", choices=("auto", "laptop", "phone", "both"), default="auto")
+    p_scan.add_argument("--interface", default=None, help="Linux Wi-Fi interface")
+    p_scan.add_argument("--adb-target", default=None, help="ADB serial or ip:port")
+    p_scan.add_argument("--limit", type=int, default=25, help="Max AP rows to print (default: 25)")
+
+    # replay
+    p_rep = sub.add_parser("replay", help="Replay a recorded CSV log through the DSP detector (CLI or Web)")
+    p_rep.add_argument("csv_file", type=Path, help="Path to a recorded CSV file")
+    p_rep.add_argument("--speed", type=float, default=2.0, help="Playback speed multiplier (default: 2.0)")
+    p_rep.add_argument("--loop", action="store_true", help="Loop playback continuously")
+    p_rep.add_argument("--web", action="store_true", help="Serve replay on the web dashboard instead of terminal")
+    p_rep.add_argument("--host", default="127.0.0.1", help="Web host when --web is set (default: 127.0.0.1)")
+    p_rep.add_argument("--port", type=int, default=8765, help="Web port when --web is set (default: 8765)")
+    p_rep.add_argument("--delta-thresh", type=float, default=None, help="Override Δ threshold (dB)")
+    p_rep.add_argument("--std-thresh", type=float, default=None, help="Override jitter σ threshold (dB)")
+    p_rep.add_argument("--no-clear", action="store_true", help="Stream plain lines in terminal replay")
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "doctor":
+            report = run_doctor(preferred_interface=args.interface)
+            print(format_doctor_report(report, port=args.port))
+            return 0 if report.laptop_mode_ready else 1
+
+        if args.command == "scan":
+            aps: list[AccessPoint] = []
+            if args.source in ("auto", "laptop", "both"):
+                aps.extend(scan_laptop_aps(args.interface))
+            if args.source in ("auto", "phone", "both"):
+                target = args.adb_target
+                if not target:
+                    online = discover_online_adb_targets()
+                    target = online[0][0] if online else None
+                if target:
+                    aps.extend(scan_android_aps(target))
+                elif args.source == "phone":
+                    print("Error: No online ADB device found.", file=sys.stderr)
+                    return 1
+            print(_format_ap_table(aps[: args.limit]))
+            return 0
+
+        if args.command == "replay":
+            if not args.csv_file.is_file():
+                print(f"Error: CSV file not found: {args.csv_file}", file=sys.stderr)
+                return 1
+            cfg = AppConfig(
+                mode="laptop",
+                enable_logging=False,
+                delta_enter=args.delta_thresh,
+                std_enter=args.std_thresh,
+                host=args.host,
+                port=args.port,
+                log_dir=args.csv_file.parent,
+            )
+            runtime = MonitoringRuntime(
+                cfg,
+                replay_csv=args.csv_file,
+                replay_speed=args.speed,
+                replay_loop=args.loop,
+            )
+            if args.web:
+                serve_dashboard(runtime, args.host, args.port)
+                return 0
+            return _run_terminal_loop(runtime, duration_s=0.0, no_clear=args.no_clear)
+
+        cfg = _config_from_args(args)
+        runtime = MonitoringRuntime(cfg)
+
+        if args.command == "run":
+            bind_host = cfg.resolve_bind_host()
+            serve_dashboard(runtime, bind_host, cfg.port)
+            return 0
+
+        if args.command == "cli":
+            return _run_terminal_loop(runtime, duration_s=cfg.duration_s, no_clear=cfg.no_clear)
+
+    except (RuntimeError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    return 0
