@@ -399,6 +399,19 @@ canvas {
   word-break: break-word;
 }
 
+/* Docs Hub Grouped Sidebar */
+.doc-nav-scroll {
+  max-height: calc(100vh - 210px);
+  overflow-y: auto;
+}
+
+.doc-nav-section {
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  background-color: var(--sniff-tile);
+  border-bottom: 1px solid var(--sniff-border);
+}
+
 /* Light-mode sticky table header polish */
 [data-bs-theme="light"] .table-dark.sticky-top {
   --bs-table-bg: #e2e8f0;

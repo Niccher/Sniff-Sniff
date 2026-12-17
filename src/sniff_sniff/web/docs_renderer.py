@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import importlib.resources
+import posixpath
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,35 +17,199 @@ BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
 ITALIC_RE = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
 LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 ORDERED_ITEM_RE = re.compile(r"^\d+\.\s+(.*)$")
+UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)\|")
 
 
 @dataclass(frozen=True)
 class DocPage:
-    """Allowlisted documentation page backed by a real repository Markdown file."""
+    """Allowlisted documentation page backed by a real repository Markdown or text file."""
 
     slug: str
     title: str
     icon: str
     rel_path: str
+    section: str
 
 
 DOC_CATALOG: tuple[DocPage, ...] = (
-    DocPage("quickstart", "Quickstart & Overview", "bi-rocket-takeoff", "README.md"),
-    DocPage("hub", "Engineering Hub", "bi-compass", "docs/README.md"),
-    DocPage("setup", "Setup & Run", "bi-play-circle", "docs/user/setup-and-run.md"),
-    DocPage("sensitivity", "Sensitivity & Room Setup", "bi-speedometer2", "docs/user/sensitivity-and-room-setup.md"),
-    DocPage("architecture", "Architecture Overview", "bi-diagram-3", "docs/architecture/overview.md"),
-    DocPage("communication", "Communication & SSE", "bi-broadcast", "docs/architecture/communication.md"),
-    DocPage("api", "REST & SSE Contract", "bi-braces", "docs/api/contract.md"),
-    DocPage("threat-model", "Threat Model (STRIDE)", "bi-shield-check", "docs/architecture/threat-model.md"),
-    DocPage("esp32", "ESP32-S3 CSI Plugin", "bi-cpu", "docs/sensors/esp32-csi.md"),
-    DocPage("making-changes", "Making Changes", "bi-code-slash", "docs/engineering/making-changes.md"),
-    DocPage("troubleshooting", "Troubleshooting", "bi-wrench-adjustable", "docs/user/troubleshooting.md"),
-    DocPage("changelog", "Changelog", "bi-clock-history", "CHANGELOG.md"),
+    # Start Here
+    DocPage("quickstart", "Quickstart & Overview", "bi-rocket-takeoff", "README.md", "Start Here"),
+    DocPage("hub", "Engineering Hub", "bi-compass", "docs/README.md", "Start Here"),
+    # Operator Guide
+    DocPage("setup", "Setup & Run", "bi-play-circle", "docs/user/setup-and-run.md", "Operator Guide"),
+    DocPage("configuration", "Configuration", "bi-sliders", "docs/user/configuration.md", "Operator Guide"),
+    DocPage(
+        "sensitivity",
+        "Sensitivity & Room Setup",
+        "bi-speedometer2",
+        "docs/user/sensitivity-and-room-setup.md",
+        "Operator Guide",
+    ),
+    DocPage(
+        "troubleshooting",
+        "Troubleshooting",
+        "bi-wrench-adjustable",
+        "docs/user/troubleshooting.md",
+        "Operator Guide",
+    ),
+    # Architecture
+    DocPage("architecture", "Architecture Overview", "bi-diagram-3", "docs/architecture/overview.md", "Architecture"),
+    DocPage(
+        "communication",
+        "Communication & SSE",
+        "bi-broadcast",
+        "docs/architecture/communication.md",
+        "Architecture",
+    ),
+    DocPage(
+        "data-and-storage",
+        "Data & Storage",
+        "bi-database",
+        "docs/architecture/data-and-storage.md",
+        "Architecture",
+    ),
+    DocPage(
+        "deployment",
+        "Deployment & Packaging",
+        "bi-box-seam",
+        "docs/architecture/deployment.md",
+        "Architecture",
+    ),
+    DocPage(
+        "threat-model",
+        "Threat Model (STRIDE)",
+        "bi-shield-check",
+        "docs/architecture/threat-model.md",
+        "Architecture",
+    ),
+    # API Specifications
+    DocPage("api", "REST & SSE Contract", "bi-braces", "docs/api/contract.md", "API Specifications"),
+    # Sensor Handbooks
+    DocPage("sensor-laptop", "Laptop Wi-Fi", "bi-laptop", "docs/sensors/laptop-wifi.md", "Sensor Handbooks"),
+    DocPage("sensor-android", "Android Phone (ADB)", "bi-phone", "docs/sensors/android-adb.md", "Sensor Handbooks"),
+    DocPage("esp32", "ESP32-S3 CSI Plugin", "bi-cpu", "docs/sensors/esp32-csi.md", "Sensor Handbooks"),
+    DocPage(
+        "sensor-monitor",
+        "Passive 10 Hz Monitor",
+        "bi-radar",
+        "docs/sensors/passive-monitor.md",
+        "Sensor Handbooks",
+    ),
+    # Engineering & Quality
+    DocPage(
+        "local-dev",
+        "Local Development",
+        "bi-terminal",
+        "docs/engineering/local-development.md",
+        "Engineering & Quality",
+    ),
+    DocPage(
+        "making-changes",
+        "Making Changes",
+        "bi-code-slash",
+        "docs/engineering/making-changes.md",
+        "Engineering & Quality",
+    ),
+    DocPage(
+        "dsp-math",
+        "DSP & Presence Math",
+        "bi-graph-up",
+        "docs/engineering/dsp-and-presence.md",
+        "Engineering & Quality",
+    ),
+    DocPage("testing", "Testing Guide", "bi-check2-circle", "docs/engineering/testing.md", "Engineering & Quality"),
+    DocPage("release", "Release & Versioning", "bi-tag", "docs/engineering/release.md", "Engineering & Quality"),
+    # Operational Runbooks
+    DocPage(
+        "runbook-service",
+        "Service & Wi-Fi Recovery",
+        "bi-life-preserver",
+        "docs/runbooks/service-operations.md",
+        "Operational Runbooks",
+    ),
+    DocPage(
+        "runbook-backup",
+        "Data Backup & Export",
+        "bi-archive",
+        "docs/runbooks/data-backup-and-export.md",
+        "Operational Runbooks",
+    ),
+    # Architecture Decision Records
+    DocPage(
+        "adr-0001",
+        "ADR 0001: Stdlib & Vendored UI",
+        "bi-journal-text",
+        "docs/adr/0001-zero-dependency-stdlib-and-vendored-ui.md",
+        "Architecture Decisions",
+    ),
+    DocPage(
+        "adr-0002",
+        "ADR 0002: Adaptive DSP & Hold",
+        "bi-journal-text",
+        "docs/adr/0002-adaptive-median-dsp-and-occupancy-hold.md",
+        "Architecture Decisions",
+    ),
+    DocPage(
+        "adr-0003",
+        "ADR 0003: Persistent ADB & LAN",
+        "bi-journal-text",
+        "docs/adr/0003-persistent-adb-shell-and-lan-auto-discovery.md",
+        "Architecture Decisions",
+    ),
+    DocPage(
+        "adr-0004",
+        "ADR 0004: Offline Docs & Zipapp",
+        "bi-journal-text",
+        "docs/adr/0004-offline-markdown-docs-hub-and-zipapp-packaging.md",
+        "Architecture Decisions",
+    ),
+    # Project & Governance
+    DocPage("changelog", "Changelog", "bi-clock-history", "CHANGELOG.md", "Project & Governance"),
+    DocPage("contributing", "Contributing", "bi-people", "CONTRIBUTING.md", "Project & Governance"),
+    DocPage("security", "Security Policy", "bi-shield-lock", "SECURITY.md", "Project & Governance"),
+    DocPage("license", "MIT License", "bi-file-earmark-text", "LICENSE", "Project & Governance"),
 )
 
+_LEGACY_PATH_ALIASES: dict[str, str] = {
+    "docs/architecture.md": "/docs?page=architecture",
+    "docs/troubleshooting.md": "/docs?page=troubleshooting",
+    "docs/esp32_csi.md": "/docs?page=esp32",
+    "docs/api/openapi.yaml": "/api/openapi.yaml",
+    "api/openapi.yaml": "/api/openapi.yaml",
+    "openapi.yaml": "/api/openapi.yaml",
+}
 
-def _format_inline(raw: str) -> str:
+
+def _build_rel_path_index() -> dict[str, str]:
+    mapping = {posixpath.normpath(p.rel_path): f"/docs?page={p.slug}" for p in DOC_CATALOG}
+    mapping.update(_LEGACY_PATH_ALIASES)
+    return mapping
+
+
+def _resolve_internal_href(href: str, current_rel_path: str) -> str | None:
+    """Resolve a repository-relative link from `current_rel_path` into a `/docs?page=...` URL."""
+    base_href, _, fragment = href.partition("#")
+    base_href = base_href.strip()
+    if not base_href:
+        return f"#{fragment}" if fragment else None
+
+    index = _build_rel_path_index()
+    # Direct lookup first (handles links written from repo root)
+    norm_direct = posixpath.normpath(base_href)
+    if norm_direct in index:
+        target = index[norm_direct]
+        return f"{target}#{fragment}" if fragment else target
+
+    # Relative lookup against current document's directory
+    parent_dir = posixpath.dirname(current_rel_path)
+    resolved = posixpath.normpath(posixpath.join(parent_dir, base_href))
+    if resolved in index:
+        target = index[resolved]
+        return f"{target}#{fragment}" if fragment else target
+    return None
+
+
+def _format_inline(raw: str, *, current_rel_path: str = "README.md") -> str:
     """Safely escape text and convert inline Markdown (`code`, **bold**, *italic*, links)."""
     escaped = html.escape(raw, quote=True)
 
@@ -60,38 +225,11 @@ def _format_inline(raw: str) -> str:
 
     def _safe_link(match: re.Match[str]) -> str:
         label, href = match.group(1), match.group(2).strip()
-        # Map internal docs links cleanly to /docs?page=<slug> or /api/openapi.yaml
-        internal_map = {
-            "README.md": "/docs?page=quickstart",
-            "../README.md": "/docs?page=quickstart",
-            "docs/README.md": "/docs?page=hub",
-            "docs/user/setup-and-run.md": "/docs?page=setup",
-            "user/setup-and-run.md": "/docs?page=setup",
-            "docs/user/sensitivity-and-room-setup.md": "/docs?page=sensitivity",
-            "user/sensitivity-and-room-setup.md": "/docs?page=sensitivity",
-            "docs/user/troubleshooting.md": "/docs?page=troubleshooting",
-            "user/troubleshooting.md": "/docs?page=troubleshooting",
-            "docs/troubleshooting.md": "/docs?page=troubleshooting",
-            "docs/architecture/overview.md": "/docs?page=architecture",
-            "architecture/overview.md": "/docs?page=architecture",
-            "docs/architecture.md": "/docs?page=architecture",
-            "docs/architecture/communication.md": "/docs?page=communication",
-            "architecture/communication.md": "/docs?page=communication",
-            "docs/architecture/threat-model.md": "/docs?page=threat-model",
-            "architecture/threat-model.md": "/docs?page=threat-model",
-            "docs/api/contract.md": "/docs?page=api",
-            "api/contract.md": "/docs?page=api",
-            "docs/api/openapi.yaml": "/api/openapi.yaml",
-            "api/openapi.yaml": "/api/openapi.yaml",
-            "openapi.yaml": "/api/openapi.yaml",
-            "docs/sensors/esp32-csi.md": "/docs?page=esp32",
-            "sensors/esp32-csi.md": "/docs?page=esp32",
-            "docs/engineering/making-changes.md": "/docs?page=making-changes",
-            "engineering/making-changes.md": "/docs?page=making-changes",
-            "CHANGELOG.md": "/docs?page=changelog",
-        }
-        if href in internal_map:
-            return f'<a href="{internal_map[href]}" class="link-info">{label}</a>'
+        if href.lower().startswith(("javascript:", "data:", "vbscript:")):
+            return label
+        internal_url = _resolve_internal_href(href, current_rel_path)
+        if internal_url is not None:
+            return f'<a href="{internal_url}" class="link-info">{label}</a>'
         if href.startswith(("http://", "https://", "/")):
             target = ' target="_blank" rel="noopener noreferrer"' if href.startswith("http") else ""
             return f'<a href="{href}" class="link-info"{target}>{label}</a>'
@@ -113,9 +251,6 @@ def _is_table_separator(line: str) -> bool:
     return all(re.match(r"^:?-{2,}:?$", cell.strip()) for cell in stripped.split("|"))
 
 
-UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)\|")
-
-
 def _split_table_row(line: str) -> list[str]:
     """Split a GFM table row on unescaped `|` delimiters and unescape `\\|` inside cells."""
     trimmed = line.strip()
@@ -126,7 +261,7 @@ def _split_table_row(line: str) -> list[str]:
     return [cell.strip().replace(r"\|", "|") for cell in UNESCAPED_PIPE_RE.split(trimmed)]
 
 
-def render_markdown_to_html(markdown_text: str) -> str:
+def render_markdown_to_html(markdown_text: str, *, current_rel_path: str = "README.md") -> str:
     """Convert standard GFM Markdown into clean, sanitized Bootstrap 5 HTML."""
     lines = markdown_text.splitlines()
     out: list[str] = []
@@ -162,7 +297,7 @@ def render_markdown_to_html(markdown_text: str) -> str:
         heading_m = re.match(r"^(#{1,4})\s+(.*)$", stripped)
         if heading_m:
             level = len(heading_m.group(1))
-            text = _format_inline(heading_m.group(2))
+            text = _format_inline(heading_m.group(2), current_rel_path=current_rel_path)
             slug = re.sub(r"[^a-z0-9]+", "-", heading_m.group(2).lower()).strip("-")
             cls = "mt-4 mb-2 pb-1 border-bottom border-secondary-subtle" if level <= 2 else "mt-3 mb-2"
             out.append(f'<h{level} id="{slug}" class="{cls}">{text}</h{level}>')
@@ -183,12 +318,16 @@ def render_markdown_to_html(markdown_text: str) -> str:
             while i < n and "|" in lines[i].strip() and lines[i].strip():
                 rows.append(_split_table_row(lines[i]))
                 i += 1
-            th_html = "".join(f"<th>{_format_inline(h)}</th>" for h in headers)
+            th_html = "".join(
+                f"<th>{_format_inline(h, current_rel_path=current_rel_path)}</th>" for h in headers
+            )
             col_count = len(headers)
             body_html = ""
             for r in rows:
                 padded = r[:col_count] + [""] * max(0, col_count - len(r))
-                tds = "".join(f"<td>{_format_inline(c)}</td>" for c in padded)
+                tds = "".join(
+                    f"<td>{_format_inline(c, current_rel_path=current_rel_path)}</td>" for c in padded
+                )
                 body_html += f"<tr>{tds}</tr>"
             out.append(
                 '<div class="table-responsive my-3">'
@@ -203,7 +342,9 @@ def render_markdown_to_html(markdown_text: str) -> str:
         if stripped.startswith(("* ", "- ")):
             items: list[str] = []
             while i < n and lines[i].strip().startswith(("* ", "- ")):
-                items.append(f"<li>{_format_inline(lines[i].strip()[2:])}</li>")
+                items.append(
+                    f"<li>{_format_inline(lines[i].strip()[2:], current_rel_path=current_rel_path)}</li>"
+                )
                 i += 1
             out.append('<ul class="mb-3">' + "".join(items) + "</ul>")
             continue
@@ -215,7 +356,9 @@ def render_markdown_to_html(markdown_text: str) -> str:
                 om = ORDERED_ITEM_RE.match(lines[i].strip())
                 if not om:
                     break
-                items.append(f"<li>{_format_inline(om.group(1))}</li>")
+                items.append(
+                    f"<li>{_format_inline(om.group(1), current_rel_path=current_rel_path)}</li>"
+                )
                 i += 1
             out.append('<ol class="mb-3">' + "".join(items) + "</ol>")
             continue
@@ -224,7 +367,9 @@ def render_markdown_to_html(markdown_text: str) -> str:
         if stripped.startswith("> "):
             bq_lines: list[str] = []
             while i < n and lines[i].strip().startswith("> "):
-                bq_lines.append(_format_inline(lines[i].strip()[2:]))
+                bq_lines.append(
+                    _format_inline(lines[i].strip()[2:], current_rel_path=current_rel_path)
+                )
                 i += 1
             out.append(
                 '<blockquote class="blockquote small border-start border-info border-3 ps-3 text-secondary my-3">'
@@ -235,10 +380,14 @@ def render_markdown_to_html(markdown_text: str) -> str:
 
         # Paragraph
         para_lines: list[str] = []
-        while i < n and lines[i].strip() and not lines[i].strip().startswith(("#", "```", "* ", "- ", "> ")):
+        while (
+            i < n
+            and lines[i].strip()
+            and not lines[i].strip().startswith(("#", "```", "* ", "- ", "> "))
+        ):
             if ORDERED_ITEM_RE.match(lines[i].strip()):
                 break
-            para_lines.append(_format_inline(lines[i].strip()))
+            para_lines.append(_format_inline(lines[i].strip(), current_rel_path=current_rel_path))
             i += 1
         out.append(f'<p class="mb-3">{" ".join(para_lines)}</p>')
 
@@ -268,22 +417,46 @@ def load_openapi_spec(*, repo_root: Path = REPO_ROOT) -> str | None:
 
 def load_doc_page(slug: str, *, repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     """Load and render one allowlisted documentation page (supports both repo and `.pyz` zipapp)."""
-    page = next((p for p in DOC_CATALOG if p.slug == slug), DOC_CATALOG[0])
-    raw_md = _read_repo_or_bundled(page.rel_path, repo_root=repo_root)
+    page_idx = next((idx for idx, p in enumerate(DOC_CATALOG) if p.slug == slug), 0)
+    page = DOC_CATALOG[page_idx]
+    raw_text = _read_repo_or_bundled(page.rel_path, repo_root=repo_root)
 
-    if raw_md is not None:
-        rendered = render_markdown_to_html(raw_md)
+    if raw_text is not None:
+        if page.rel_path.lower().endswith(".md"):
+            rendered = render_markdown_to_html(raw_text, current_rel_path=page.rel_path)
+        else:
+            rendered = (
+                f'<h1 class="mt-2 mb-3 pb-1 border-bottom border-secondary-subtle">'
+                f"{html.escape(page.title)}</h1>"
+                f'<pre class="doc-pre rounded p-3 border border-secondary-subtle">'
+                f"<code>{html.escape(raw_text)}</code></pre>"
+            )
     else:
-        rendered = f'<div class="alert alert-warning">Documentation file <code>{html.escape(page.rel_path)}</code> was not found.</div>'
+        rendered = (
+            f'<div class="alert alert-warning">Documentation file '
+            f"<code>{html.escape(page.rel_path)}</code> was not found.</div>"
+        )
+
+    prev_page = DOC_CATALOG[page_idx - 1] if page_idx > 0 else None
+    next_page = DOC_CATALOG[page_idx + 1] if (page_idx + 1) < len(DOC_CATALOG) else None
 
     return {
         "slug": page.slug,
         "title": page.title,
         "icon": page.icon,
+        "section": page.section,
         "source_file": page.rel_path,
         "html": rendered,
+        "prev_page": {"slug": prev_page.slug, "title": prev_page.title} if prev_page else None,
+        "next_page": {"slug": next_page.slug, "title": next_page.title} if next_page else None,
         "pages": [
-            {"slug": p.slug, "title": p.title, "icon": p.icon, "source_file": p.rel_path}
+            {
+                "slug": p.slug,
+                "title": p.title,
+                "icon": p.icon,
+                "section": p.section,
+                "source_file": p.rel_path,
+            }
             for p in DOC_CATALOG
         ],
     }

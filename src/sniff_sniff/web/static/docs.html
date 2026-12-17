@@ -18,6 +18,10 @@
         <span class="badge rounded-pill text-bg-secondary">Docs</span>
       </a>
       <div class="d-flex align-items-center gap-2">
+        <a href="/api/openapi.yaml" target="_blank" rel="noopener noreferrer"
+           class="btn btn-sm btn-outline-info d-none d-sm-inline-flex align-items-center">
+          <i class="bi bi-filetype-yml me-1"></i>OpenAPI 3.0
+        </a>
         <button class="btn btn-sm btn-outline-secondary" type="button" id="btnDocsTheme" title="Toggle Dark/Light theme">
           <i class="bi bi-sun-fill" id="docsThemeIcon"></i>
         </button>
@@ -33,21 +37,31 @@
       <aside class="col-12 col-lg-3">
         <div class="card sniff-card sticky-lg-top" style="top: 76px;">
           <div class="card-header">
-            <h6 class="mb-0"><i class="bi bi-book text-info me-2"></i>Documentation</h6>
+            <h6 class="mb-2"><i class="bi bi-book text-info me-2"></i>Documentation Portal</h6>
+            <input type="search" class="form-control form-control-sm" id="docSearchInput"
+                   placeholder="Filter docs…" aria-label="Filter documentation pages" />
           </div>
-          <div class="list-group list-group-flush">
+          <div class="list-group list-group-flush doc-nav-scroll" id="docNavList">
             {{DOC_NAV_HTML}}
           </div>
-          <div class="card-footer small text-secondary">
-            Rendered live from <code>{{DOC_SOURCE}}</code>
+          <div class="card-footer small text-secondary d-flex justify-content-between align-items-center gap-2">
+            <span class="text-truncate"><code>{{DOC_SOURCE}}</code></span>
+            <a href="/api/openapi.yaml" class="link-info text-decoration-none flex-shrink-0" title="Download OpenAPI YAML">
+              <i class="bi bi-download"></i> YAML
+            </a>
           </div>
         </div>
       </aside>
 
       <article class="col-12 col-lg-9">
         <div class="card sniff-card">
+          <div class="card-header py-2 px-3 px-lg-4 d-flex justify-content-between align-items-center small text-secondary">
+            <span><i class="bi bi-folder2-open me-1 text-info"></i>{{DOC_SECTION}} / <strong>{{DOC_TITLE}}</strong></span>
+            <code class="d-none d-sm-inline">{{DOC_SOURCE}}</code>
+          </div>
           <div class="card-body p-3 p-lg-4 doc-content">
             {{DOC_CONTENT_HTML}}
+            {{DOC_PREV_NEXT_HTML}}
           </div>
         </div>
       </article>
@@ -66,7 +80,9 @@
       </div>
       <div class="d-flex gap-3">
         <a href="/" class="link-secondary text-decoration-none">Dashboard</a>
+        <a href="/docs?page=hub" class="link-secondary text-decoration-none">Engineering Hub</a>
         <a href="/docs?page=changelog" class="link-secondary text-decoration-none">Changelog</a>
+        <a href="/docs?page=license" class="link-secondary text-decoration-none">License</a>
       </div>
     </div>
   </footer>
@@ -89,6 +105,21 @@
           cur = cur === "dark" ? "light" : "dark";
           try { localStorage.setItem(KEY, cur); } catch (_) {}
           apply(cur);
+        });
+      }
+
+      const searchInput = document.getElementById("docSearchInput");
+      const navList = document.getElementById("docNavList");
+      if (searchInput && navList) {
+        searchInput.addEventListener("input", () => {
+          const q = searchInput.value.trim().toLowerCase();
+          navList.querySelectorAll("a[data-doc-title]").forEach((a) => {
+            const match = !q || (a.getAttribute("data-doc-title") || "").includes(q);
+            a.classList.toggle("d-none", !match);
+          });
+          navList.querySelectorAll(".doc-nav-section").forEach((hdr) => {
+            hdr.classList.toggle("d-none", Boolean(q));
+          });
         });
       }
     })();

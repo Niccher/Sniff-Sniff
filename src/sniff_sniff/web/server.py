@@ -134,14 +134,43 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         build = get_build_info()
         doc = load_doc_page(slug)
         nav_items: list[str] = []
+        current_section = ""
         for item in doc["pages"]:
+            sec = item.get("section", "")
+            if sec and sec != current_section:
+                current_section = sec
+                nav_items.append(
+                    f'<div class="doc-nav-section text-uppercase text-secondary fw-semibold px-3 pt-3 pb-1" '
+                    f'data-doc-section="{html.escape(sec)}">{html.escape(sec)}</div>'
+                )
             active = " active" if item["slug"] == doc["slug"] else ""
             nav_items.append(
                 f'<a href="/docs?page={html.escape(item["slug"])}" '
-                f'class="list-group-item list-group-item-action bg-transparent{active}">'
+                f'data-doc-title="{html.escape(item["title"].lower())}" '
+                f'class="list-group-item list-group-item-action bg-transparent py-1 px-3 small{active}">'
                 f'<i class="bi {html.escape(item["icon"])} me-2"></i>'
                 f'{html.escape(item["title"])}</a>'
             )
+
+        prev_p = doc.get("prev_page")
+        next_p = doc.get("next_page")
+        prev_html = (
+            f'<a href="/docs?page={html.escape(prev_p["slug"])}" class="btn btn-sm btn-outline-secondary">'
+            f'<i class="bi bi-arrow-left me-1"></i>{html.escape(prev_p["title"])}</a>'
+            if prev_p
+            else "<span></span>"
+        )
+        next_html = (
+            f'<a href="/docs?page={html.escape(next_p["slug"])}" class="btn btn-sm btn-outline-info">'
+            f'{html.escape(next_p["title"])}<i class="bi bi-arrow-right ms-1"></i></a>'
+            if next_p
+            else "<span></span>"
+        )
+        prev_next_html = (
+            f'<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 '
+            f'mt-4 pt-3 border-top border-secondary-subtle">{prev_html}{next_html}</div>'
+        )
+
         rendered = self._render_template(
             "docs.html",
             {
@@ -151,9 +180,11 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 "COMMIT_HASH": html.escape(build.commit_hash),
                 "COMMIT_DATE": html.escape(build.commit_date),
                 "DOC_TITLE": html.escape(doc["title"]),
+                "DOC_SECTION": html.escape(doc.get("section", "Docs")),
                 "DOC_SOURCE": html.escape(doc["source_file"]),
                 "DOC_NAV_HTML": "\n".join(nav_items),
                 "DOC_CONTENT_HTML": doc["html"],
+                "DOC_PREV_NEXT_HTML": prev_next_html,
             },
         )
         self._send_html(rendered)
