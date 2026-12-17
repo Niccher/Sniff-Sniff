@@ -38,7 +38,12 @@ sniff-sniff = "sniff_sniff.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-sniff_sniff = ["web/static/*"]
+sniff_sniff = [
+    "web/static/*",
+    "web/static/vendor/bootstrap/*",
+    "web/static/vendor/bootstrap-icons/*",
+    "web/static/vendor/bootstrap-icons/fonts/*",
+]
 
 [tool.ruff]
 line-length = 100
