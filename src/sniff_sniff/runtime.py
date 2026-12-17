@@ -23,10 +23,11 @@ from sniff_sniff.network_info import (
 )
 from sniff_sniff.sensors.adb_discover import discover_lan_adb_devices
 from sniff_sniff.sensors.android_adb import AndroidAdbSensor, discover_online_adb_targets
+from sniff_sniff.sensors.ap_watcher import MultiApWatcher
 from sniff_sniff.sensors.base import BaseSensor
 from sniff_sniff.sensors.laptop import LaptopWifiSensor, detect_gateway_ip
 from sniff_sniff.sensors.replay import CsvReplaySensor, detect_csv_sensor_columns
-from sniff_sniff.sensors.scanner import scan_android_aps, scan_laptop_aps
+from sniff_sniff.sensors.scanner import AccessPoint, scan_android_aps, scan_laptop_aps
 from sniff_sniff.storage.logger import SessionLogger
 from sniff_sniff.versioning import get_build_info
 
@@ -101,6 +102,11 @@ class MonitoringRuntime:
             desktop_enabled=config.notify_desktop,
             webhook_url=config.webhook_url,
             cooldown_s=config.alert_cooldown_s,
+        )
+        self.ap_watcher = MultiApWatcher(
+            scan_fn=self._raw_ap_scan,
+            on_update=self._on_watchlist_update,
+            stop_event=self.stop_event,
         )
 
     def _init_replay_sensors(self, csv_path: Path, *, speed: float, loop: bool) -> None:
@@ -324,8 +330,9 @@ class MonitoringRuntime:
             sensor.start()
 
     def start_background_loop(self) -> None:
-        """Start sensors and run the fusion tick loop in a background thread (used by Web server)."""
+        """Start sensors, AP watcher, and the fusion tick loop in background threads."""
         self.start_sensors()
+        self.ap_watcher.start()
         self._loop_thread = threading.Thread(target=self._run_loop, name="fusion-loop", daemon=True)
         self._loop_thread.start()
 
@@ -466,13 +473,24 @@ class MonitoringRuntime:
             "lan_devices": lan_dicts,
         }
 
-    def scan_nearby_aps(self) -> list[dict[str, Any]]:
-        """Trigger an on-demand nearby Wi-Fi AP scan from laptop and/or connected phone."""
-        aps = []
+    def _raw_ap_scan(self) -> list[AccessPoint]:
+        aps: list[AccessPoint] = []
         if self.effective_mode != "replay":
             aps.extend(scan_laptop_aps(self.active_interface, rescan=True))
-            for serial in self._adb_targets_used:
+            for serial in list(self._adb_targets_used):
                 aps.extend(scan_android_aps(serial, trigger_scan=True))
+        return aps
+
+    def _on_watchlist_update(self, items: list[dict[str, Any]]) -> None:
+        with self._lock:
+            subscribers = list(self._subscribers)
+        self._broadcast({"_event": "watchlist", "data": items}, subscribers)
+
+    def scan_nearby_aps(self) -> list[dict[str, Any]]:
+        """Trigger an on-demand nearby Wi-Fi AP scan from laptop and/or connected phone."""
+        aps = self._raw_ap_scan()
+        if self.ap_watcher.list_items():
+            self.ap_watcher.ingest_scan(aps)
         # Deduplicate by (source, bssid) and annotate co-channel overlap with current frequency
         active_freq = self.network_card.freq_mhz
         rows: list[dict[str, Any]] = []
@@ -536,6 +554,7 @@ class MonitoringRuntime:
                 "events": [e.to_dict() for e in self.fusion.events[-60:]],
                 "lan_devices": list(self._cached_lan_devices),
                 "nearby_aps": list(self._cached_aps),
+                "watchlist": self.ap_watcher.list_items(),
             }
 
     def stop(self) -> None:

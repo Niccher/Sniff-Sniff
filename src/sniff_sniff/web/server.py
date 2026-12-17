@@ -207,6 +207,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/scan":
             self._send_json({"aps": self.server.runtime.scan_nearby_aps()})
             return
+        if path == "/api/watchlist":
+            self._send_json({"watchlist": self.server.runtime.ap_watcher.list_items()})
+            return
         if path == "/api/sessions":
             sessions = [s.to_dict() for s in list_sessions(self.server.runtime.config.log_dir)]
             self._send_json({"sessions": sessions})
@@ -272,6 +275,26 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/adb/discover":
             result = self.server.runtime.discover_and_attach_phones(active_probe=True)
             self._send_json({"ok": True, **result})
+            return
+
+        if path == "/api/watchlist":
+            try:
+                body = self._read_json_body()
+                action = str(body.get("action", "")).strip().lower()
+                if action == "clear":
+                    items = self.server.runtime.ap_watcher.clear()
+                elif action == "add":
+                    items = self.server.runtime.ap_watcher.add(
+                        str(body.get("bssid", "")),
+                        str(body.get("ssid", "")),
+                    )
+                elif action == "remove":
+                    items = self.server.runtime.ap_watcher.remove(str(body.get("bssid", "")))
+                else:
+                    raise ValueError("action must be 'add', 'remove', or 'clear'")
+                self._send_json({"ok": True, "watchlist": items})
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
 
         if path == "/api/marker":
