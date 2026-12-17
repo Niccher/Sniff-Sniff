@@ -1,248 +1,250 @@
-# Sniff Sniff — Using Wi-Fi as a Camera & RF Motion Vision System
+# 📡 Sniff Sniff
 
-> **Turn everyday Wi-Fi signals into a zero-camera, privacy-first indoor motion and presence vision system—running completely offline on your laptop and Android phone with zero third-party installs.**
+> **Status: Active Work in Progress (WIP)** — Sniff Sniff is an open-source **hobby & personal passion project** built with clean, zero-dependency engineering so it can **grow from a single laptop RSSI sensor to multi-node room vision and 52-subcarrier CSI imaging**. Fellow coders, RF tinkerers, and contributors are warmly welcome to join in, open issues, and submit Pull/Merge Requests!
 
-Every Wi-Fi router continuously fills your room with 2.4 GHz and 5 GHz radio waves that bounce off walls, furniture, and people. Because the human body is mostly water, walking through or near the signal path (**Fresnel zone**) absorbs and scatters those radio waves—creating measurable ripples in signal strength and link telemetry. **Sniff Sniff** captures those ripples from your laptop, your Android phone (over ADB), and even **unconnected neighboring routers**, runs adaptive digital signal processing in real time, and renders a live single-page visual dashboard for desktop and mobile browsers.
+A personal, self-hostable, local-first **Wi-Fi-as-a-camera & RF motion vision system**. Sniff Sniff turns everyday 2.4 GHz and 5 GHz Wi-Fi radio ripples from your laptop, your Android phone (over ADB), unconnected neighboring routers, or an ESP32-S3 board into real-time indoor presence & movement detection—complete with an interactive 2D Room Vision floorplan, live `<canvas>` waveforms, CSV replay, and zero third-party installs.
 
----
+**No login, no cloud, no optical cameras.** Standalone laptop mode binds strictly to `127.0.0.1:8765` by default; LAN access (`0.0.0.0:8765`) for phone browsers is explicit via `--lan`, `./sniff`, `./sniff hybrid`, or `./sniff phone`.
 
-## 1. How Wi-Fi Works as a Camera (Two Sensing Tiers)
-
-Sniff Sniff automatically inspects your Wi-Fi chipset at startup and displays a clear **Chipset Compatibility Verdict** in both the web dashboard and `./sniff doctor`:
-
-| Sensing Tier | Hardware Required | What You Can "See" | Out-of-the-Box Support |
-| :--- | :--- | :--- | :--- |
-| **Tier 1: RSSI Wi-Fi Vision** *(Built-in)* | Any standard Linux, Windows, or macOS Wi-Fi card + optional Android phone via ADB | Room presence, walking tripwire, multi-path zone activity (`Laptop` vs. `Phone`), disturbance intensity (`0–100%`), and multi-angle neighboring AP shifts | **Ready immediately** (zero extra hardware) |
-| **Tier 1+: Passive 10 Hz Monitor Mode** | Monitor-capable Linux card (e.g., Intel 8265, Atheros, USB adapters) | ~10 Hz passive beacon RSSI across **every** router on a channel with zero network connection required | **Built-in** (`sudo ./sniff monitor -c 7`) |
-| **Tier 2: Raw CSI Wi-Fi Camera** *(Built-in Plugin)* | ESP32-S3 (~\$8 USB/UDP) or Intel AX200 / AX210 (PicoScenes) | 52–256 subcarrier amplitude + phase for fine gesture, breathing, and spatial imaging | **Built-in** (`--esp32-udp 5566` / `--esp32-serial`) |
-
-If your adapter is RSSI-only (such as an Intel Wireless-AC 8265 or stock unrooted Android phone) or no Wi-Fi card is present (e.g., wired Ethernet desktop), Sniff Sniff clearly reports the exact verdict and upgrade guidance instead of failing silently.
+**If you only need to run the system, this page is enough.**  
+Software engineers & contributors: [docs/README.md](docs/README.md) · [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
-## 2. Physical Room Setup (Positioning Your Wi-Fi Camera)
+## Hobby Project, Architected to Scale
 
-Unlike an optical camera that needs light and direct line-of-sight, a Wi-Fi RF sensor "sees" disturbances anywhere inside the **Fresnel zone**—the football-shaped radio corridor between your router and each receiver:
+Sniff Sniff started as a hands-on home Wi-Fi sensing experiment for **solo tinkerers and home labs** who want a transparent, privacy-first RF motion monitor with zero external packages or cloud dependencies. At the same time, its `BaseSensor` → DSP → Fusion → SSE pipeline is architected to grow cleanly across three hardware tiers:
 
-```text
-                    ┌────────────────────┐
-                    │   Wi-Fi Router     │
-                    │    (Transmitter)   │
-                    └────┬──────────┬────┘
-                         │          │
-       Fresnel Path A    │  Person  │    Fresnel Path B
-       (Laptop -43 dBm)  │  walks   │    (Phone -49 dBm)
-                         │  here!   │
-                         ▼          ▼
-                ┌────────────┐  ┌────────────┐
-                │   Laptop   │  │   Phone    │
-                │  (wlp2s0)  │  │   (ADB)    │
-                └────────────┘  └────────────┘
+- **Tier 1 (Zero extra hardware — RSSI Vision):** Starts out-of-the-box on any Linux, Windows, or macOS laptop Wi-Fi card plus an optional Android phone over USB/Wi-Fi ADB (`./sniff`), with automatic `/24` LAN phone discovery, hot-attach, and automatic Linux Wi-Fi interface failover.
+- **Tier 1+ (Unconnected Multi-Angle & Passive 10 Hz Monitor):** Watch up to 8 unconnected neighboring Wi-Fi routers without disconnecting your internet, or run `sudo ./sniff monitor -c 7` for a pure-Python raw `AF_PACKET` 802.11 Radiotap beacon sniffer with guaranteed managed-mode recovery.
+- **Tier 2 (True Subcarrier CSI Camera):** Plug in an ~\$8 **ESP32-S3** over UDP (`--esp32-udp 5566`) or USB serial (`--esp32-serial /dev/ttyUSB0`) to ingest 52-subcarrier OFDM amplitudes directly into the same dashboard—automatically elevating the Chipset Verdict banner to `CSI & RSSI Ready (ESP32-S3)`.
+- **Honest Smart-Home Presence & Offline Packaging:** Pairs adaptive median baselines and auto-settle recovery with a configurable **Occupied / Quiet → Clear / Likely Empty** hold timer, plus `./sniff build-pyz` to ship the entire app + vendored Bootstrap 5 UI + docs as a single standalone `sniff-sniff.pyz` file.
+
+---
+
+## Repository Topology & External Interactions
+
+This is a **self-contained, single-repository full-stack project**—no sibling repositories, virtualenvs, or `pip install` steps are required to run Sniff Sniff. The Python 3.12 sensor backends, DSP fusion core, local HTTP/SSE server, vendored Bootstrap 5.3.3 + Bootstrap Icons UI, offline `/docs` hub, and `.pyz` zipapp builder all live in this repository.
+
+At runtime, Sniff Sniff interacts with:
+1. **Local OS wireless & network interfaces** (`iw`, `/proc/net/wireless`, `ip neigh`, `lspci`, `nmcli`, and optional raw `AF_PACKET` on Linux; `netsh wlan` / `arp -a` on Windows; `wdutil` / `system_profiler` / `arp -a` on macOS).
+2. **Optional Android phones on your LAN/USB** via persistent `adb -s <target> shell` telemetry and 3-stage `/24` TCP:5555 + mDNS auto-discovery.
+3. **Optional local hardware & alerts** (ESP32-S3 CSI UDP/serial stream, `notify-send` Linux desktop alerts, and user-configured local `http(s)` webhooks).
+
+---
+
+## Tech Stack
+
+| Layer | Technology | What It Does |
+|---|---|---|
+| **Core Runtime & DSP** | Python 3.12+ Standard Library (`threading`, `subprocess`, `statistics`, `struct`, `socket`, `csv`, `json`) | Zero runtime dependencies—runs `AdaptiveMotionDetector`, `RoomFusionEngine` (with occupancy hold timer), `MultiApWatcher`, and `SessionLogger`. |
+| **RF & Network Readers** | Linux `iw` / `/proc/net/wireless` / `AF_PACKET` / `termios`, Windows `netsh`, macOS `wdutil`, Android `adb` | Reads connected RSSI, TX/RX bitrates, retries, nearby APs, passive 802.11 Radiotap beacons, LAN hosts, and ESP32-S3 CSI frames. |
+| **HTTP & Live Streaming** | `http.server.ThreadingHTTPServer` + Server-Sent Events (SSE) + JSON REST | Streams `init`, `tick`, `marker`, `topology`, and `watchlist` events with keepalive heartbeats and non-blocking subscriber queues. |
+| **Web Dashboard UI** | Bootstrap 5.3.3 + Bootstrap Icons 1.11.3 (vendored locally) + Vanilla ES6 + HTML5 `<canvas>` | 100% offline LAN single-page UI with Dark/Light themes, 2D Room Activity Grid, Plain/Tech presence labels, live Sensitivity Margin Gauge, offline SVG QR, and zero `innerHTML`. |
+| **Logging & Packaging** | `logging_utils.py` (`NO_COLOR` ANSI / JSONL / 5 MB rotating / ring buffer) + `zipapp` (`installer.py`) | Structured terminal/file logs feeding `/api/logs`, rootless Linux `.desktop` + user `systemd` installer, and standalone `.pyz` builds. |
+| **Documentation Portal** | In-app `docs_renderer.py` (`/docs`), OpenAPI 3.0.3 (`/api/openapi.yaml`), and `mkdocs.yml` | Dual-audience Markdown documentation served both offline inside the app and via Material for MkDocs. |
+| **Testing & Quality** | `unittest` / `pytest`, `ruff`, `mypy --strict`, GitHub Actions (`.github/workflows/`) | Automated DSP, parser, binary Radiotap, ESP32 CSI, installer, live HTTP/SSE, and Markdown link-integrity test suite. |
+
+---
+
+## System & Sensing Architecture
+
+```mermaid
+flowchart LR
+    subgraph Receivers ["RF Receivers (BaseSensor)"]
+        Lap["LaptopWifiSensor\nLinux iw / Win netsh / macOS\n(Auto Interface Failover)"]
+        Phn["AndroidAdbSensor\nPersistent adb shell\n(LAN /24 Auto-Discover + Hot-Attach)"]
+        Esp["Esp32CsiSensor\nUDP :5566 / Serial\n(52-Subcarrier CSI)"]
+        Watch["MultiApWatcher / Monitor\nUnconnected APs (4s)\n& 10 Hz Radiotap Beacons"]
+    end
+
+    subgraph Core ["Sniff Sniff Runtime (Python 3.12 Stdlib)"]
+        DSP["AdaptiveMotionDetector\nMedian Baseline · Jitter σ\nHysteresis · Auto-Settle"]
+        Fusion["RoomFusionEngine\nSTILL / MOTION / MULTI_PATH\nOccupied -> Likely Empty Hold"]
+        Log["SessionLogger & Ring Logs\nRotating CSV (10 MB) + JSONL\n+ /api/logs Buffer"]
+        HTTP["SniffHttpServer (:8765)\nREST · SSE · /docs · /api/openapi.yaml"]
+    end
+
+    subgraph Clients ["Local Viewers & Alerts"]
+        Web["Desktop & Phone Browsers\n2D Room Grid · Waveforms\nOffline QR · 6 Modals"]
+        CLI["Terminal CLI Dashboard\nANSI Sparklines + Event Ticker"]
+        Alerts["MotionNotifier\nnotify-send + Local Webhook"]
+    end
+
+    Lap --> DSP
+    Phn --> DSP
+    Esp --> DSP
+    Watch --> HTTP
+    DSP --> Fusion
+    Fusion --> Log
+    Fusion --> HTTP
+    Fusion --> CLI
+    Fusion --> Alerts
+    HTTP -->|"HTTP REST + Live SSE"| Web
 ```
 
-* **Keep receivers stationary:** Place your laptop and phone on stable desks/tables `2–6 meters` from the router so walking paths cross between them.
-* **Two-zone spatial awareness:** Placing your laptop on one side of the room and your Android phone across the room creates two independent RF tripwires (`MOTION` on one path vs. `MULTI_PATH_MOTION` across the room).
-* **Multi-angle sensing without connecting:** Use the **Nearby Wi-Fi Networks → Watch** toggle to monitor neighboring routers in adjacent rooms or floors for additional sensing angles.
+| Component / Process | Network & Port | Interacts With | Purpose |
+|---|---|---|---|
+| `SniffHttpServer` (`./sniff run`) | `127.0.0.1:8765` (laptop) or `0.0.0.0:8765` (`--lan` / auto-fallback `8765–8780`) | Desktop/phone browsers, `MonitoringRuntime`, `docs_renderer` | Serves single-page dashboard, offline `/docs`, `/api/openapi.yaml`, JSON REST, and SSE event stream. |
+| `LaptopWifiSensor` | Local OS NIC (`wlp2s0` / `Wi-Fi` / `en0`) | `iw` / `/proc/net/wireless` / `netsh` / `wdutil` + gateway keepalive ping | Samples live connected RSSI at ~3.3 Hz with automatic Linux secondary-NIC failover. |
+| `AndroidAdbSensor` | Local USB or LAN TCP `5555` (`adb`) | Connected Android device (`cmd wifi status`) | Streams phone RSSI over a single persistent `adb shell` with exponential-backoff reconnect. |
+| `Esp32CsiSensor` *(optional)* | UDP `0.0.0.0:<port>` or `/dev/ttyUSB*` | ESP32-S3 CSI firmware | Ingests live 52-subcarrier I/Q amplitudes and elevates chipset verdict to CSI-ready. |
+| `MonitoringRuntime` & `SessionLogger` | In-process threads + `./logs/` | All sensors, `RoomFusionEngine`, `MotionNotifier` | Coordinates DSP ticks, rotating CSV logs, live hot-attach, and SSE fan-out. |
+
+For deeper diagrams, sequence flows, and STRIDE threat modeling, see [docs/architecture/overview.md](docs/architecture/overview.md) and [docs/architecture/communication.md](docs/architecture/communication.md).
 
 ---
 
-## 3. Zero-Config Out-of-the-Box Quickstart
+## What's Included (v0.5.0)
 
-Requires **Python 3.12+** only—zero `pip install`, zero virtualenvs, zero external CDN dependencies:
+- **Interactive 2D Room RF Vision Grid & Link Map** — drag Router, Laptop, Phone, ESP32-S3, and Watched Neighbor AP nodes onto your room floorplan (persisted in `localStorage`), double-click any node to assign a room zone name (e.g., *Front Door*, *Desk*), and watch real-time Fresnel corridors glow emerald or crimson (with Watched APs accurately anchored to Laptop).
+- **Honest Smart-Home Presence Labels & Hold Timer** — switch between **Plain Mode** (`Clear / Likely Empty`, `Occupied / Quiet`, `Motion · <Zone>`, `Active Movement`) and **RF Tech Mode** (`STILL`, `MOTION`, `MULTI_PATH_MOTION`), backed by a configurable occupancy hold timer (`1m / 2m / 5m / 10m`, default `2m`) so sitting quietly never falsely flashes "Empty".
+- **Live Noise vs. Trigger Sensitivity Margin Gauge** — visually compares your live resting `Max Δ` against the current trigger threshold (`delta_enter`) so you can dial in zero-false-alarm sensitivity in seconds.
+- **Chipset Compatibility Verdict & Hardware Stickers** — evaluates whether your adapter is `CSI & RSSI Ready`, `RSSI Ready · No Raw CSI`, or `No Wi-Fi Sensing Card`, and pins tooltip-rich hardware badges to every receiver card.
+- **Zero-Restart LAN Phone Auto-Discovery & Hot-Attach** — 3-stage pipeline (online USB/TCP ADB → `adb mdns services` → 64-worker `/24` TCP:5555 probe) available at startup (`./sniff`), CLI (`./sniff find-phone`), and live inside the **Phone Access** modal alongside an **offline SVG QR code**.
+- **Unconnected Multi-AP Watcher & 10 Hz Passive Monitor** — watch up to 8 neighboring routers without disconnecting your Wi-Fi, or run `sudo ./sniff monitor -c 7` for raw 802.11 Radiotap beacon capture with automatic managed-mode restoration.
+- **Rich Structured Logs, 6 Modals & Dark/Light Theme** — `NO_COLOR`-aware ANSI/JSONL logs (`--log-level`, `--log-json`), 5 MB rotating log files, a **Live System Logs** modal (`/api/logs`), **Saved Session Replay** modal, PNG chart export, custom SVG app icon, and Dark/Light themes.
+
+---
+
+## Pages & Interfaces (Local App)
+
+Once running locally at `http://127.0.0.1:8765/` (or `http://<LAPTOP_LAN_IP>:8765/` with `--lan`):
+
+| Page / Endpoint | Local URL | Purpose |
+|---|---|---|
+| **Live Dashboard** | `http://127.0.0.1:8765/` | Single-page RF vision UI: 2D Room Grid, waveforms, heatmap, KPIs, controls, LAN inventory, and 6 modals |
+| **Offline Docs Hub** | `http://127.0.0.1:8765/docs` | Rendered Markdown documentation hub (Quickstart, Architecture, API, Sensitivity, ESP32 CSI, Troubleshooting) |
+| **Live Event Stream** | `GET http://127.0.0.1:8765/api/events` | Server-Sent Events (`init`, `tick`, `marker`, `topology`, `watchlist`) |
+| **System Snapshot** | `GET http://127.0.0.1:8765/api/status` | Full JSON state including `build` metadata, `network_card.verdict`, KPIs, thresholds, and history |
+| **OpenAPI 3.0 Spec** | `GET http://127.0.0.1:8765/api/openapi.yaml` | Machine-readable OpenAPI 3.0.3 contract specification |
+| **Live System Logs** | `GET http://127.0.0.1:8765/api/logs` | Bounded in-memory application log ring buffer (`?level=ALL\|INFO\|MOTION\|WARNING\|ERROR`) |
+
+---
+
+## Prerequisites
+
+- **Python 3.12+** (standard library only — **0 `pip` packages** required at runtime).
+- **Linux (primary):** `iw` (or `/proc/net/wireless`), `ip` (`iproute2`); optional `lspci` (chipset sticker), `nmcli` (nearby AP scans), `notify-send` (desktop alerts).
+- **Windows / macOS:** Built-in `netsh` / `arp` (Windows) or `wdutil` / `system_profiler` / `arp` (macOS).
+- **Optional Android Phone Receiver:** `adb` (`android-tools-adb`) with USB Debugging or Wireless Debugging enabled on the same Wi-Fi network.
+- **Optional Tier 2 CSI:** An ~\$8 ESP32-S3 flashing `esp_wifi_set_csi` over UDP or USB serial ([docs/sensors/esp32-csi.md](docs/sensors/esp32-csi.md)).
+
+---
+
+## Wi-Fi as a Camera: Sensing Tiers, Room Setup & Sensitivity
+
+Every Wi-Fi router fills your room with 2.4/5 GHz waves. Because the human body absorbs and scatters radio waves, walking through the **Fresnel corridor** between router and receiver produces measurable `3–10 dB` RSSI shifts—no light or line-of-sight camera required.
+
+| Sensing Tier | Hardware Required | What You Can "See" | Out-of-the-Box Support |
+|---|---|---|---|
+| **Tier 1: RSSI Wi-Fi Vision** | Any Linux, Windows, or macOS Wi-Fi card + optional Android phone (ADB) | Room presence (`Occupied / Quiet` vs `Clear / Likely Empty`), zone tripwires, disturbance intensity (`0–100%`), multi-angle neighbor AP shifts | **Ready immediately** (`./sniff`) |
+| **Tier 1+: Passive 10 Hz Monitor** | Monitor-capable Linux card (e.g., Intel 8265, Atheros, USB dongle) | ~10 Hz passive beacon RSSI across **every** router on a channel with zero network connection required | **Built-in** (`sudo ./sniff monitor -c 7`) |
+| **Tier 2: Raw CSI Wi-Fi Camera** | ESP32-S3 (~\$8 USB/UDP) or Intel AX200/AX210 | 52+ OFDM subcarrier amplitudes for finer motion and breathing research | **Built-in plugin** (`--esp32-udp 5566`) |
+
+### Quick 3-Minute Sensitivity Calibration
+1. **Position stationary receivers:** Place your laptop and phone `2–6 m` from the router so walking paths cross between them; drag the nodes on the **2D Room Grid** to match and double-click to name each zone.
+2. **Check quiet noise floor:** Click **Recalibrate** and stay still for 20 seconds—watch the **Live Noise vs. Trigger Margin** bar (a quiet room usually stays under `Δ ≤ 1.0 dB`, `σ ≤ 0.5 dB`).
+3. **Walk test:** Drop a quick marker, walk across each corridor, and set **Delta Δ** roughly halfway between your quiet noise floor and your walk peak (full walkthrough in [docs/user/sensitivity-and-room-setup.md](docs/user/sensitivity-and-room-setup.md)).
+
+---
+
+## Installation & One-Command Run
+
+### Option A — `git clone` (Recommended for Operators & Developers)
 
 ```bash
-# 1. Start immediately in Auto Mode (Laptop + auto-discovered Android phone on LAN)
-./sniff
+git clone https://github.com/Niccher/Sniff-Sniff.git
+cd "Sniff Sniff"
+./sniff doctor             # Verify Wi-Fi chipset verdict, ADB phone, LAN IP & UFW hint
+./sniff run --lan --open   # Launch dashboard on LAN and open your browser
+```
 
-# 2. Launch and automatically open your default browser
-./sniff run --lan --open
+### Option B — Single-File Portable `.pyz` Zipapp or Linux Background Service
 
-# 3. Check your Wi-Fi chipset verdict, ADB phones, LAN IP, and firewall status
-./sniff doctor
+```bash
+# Build one standalone ~320 KB zipapp (includes Bootstrap 5 UI, icons, OpenAPI & docs)
+./sniff build-pyz
+python3 dist/sniff-sniff.pyz run --lan --open
+
+# Optional: install a Linux desktop app launcher and/or rootless user systemd service
+./sniff install-service --desktop --systemd --dry-run
+./sniff install-service --desktop --systemd
 ```
 
 ### Everyday Mode Shortcuts
 ```bash
-./sniff laptop             # Standalone laptop-only Wi-Fi vision (127.0.0.1:8765, zero ADB)
+./sniff                    # Auto mode (Laptop + auto-discovered Android phone on LAN :8765)
+./sniff laptop             # Standalone laptop-only (loopback 127.0.0.1:8765, zero ADB)
 ./sniff phone              # Standalone Android phone-only via USB/Wi-Fi ADB (0.0.0.0:8765)
 ./sniff hybrid             # Dual-path Laptop + Phone room vision (0.0.0.0:8765)
-./sniff find-phone         # Scan local /24 subnet on port 5555 & mDNS to connect ADB phone
+./sniff find-phone         # Scan local /24 subnet on TCP:5555 & mDNS to connect ADB phone
 ./sniff scan               # Scan nearby 2.4/5 GHz Wi-Fi routers without connecting
 sudo ./sniff monitor -c 7  # Passive 10 Hz 802.11 Radiotap beacon sniffer (auto-restores Wi-Fi)
-./sniff cli --mode auto    # Color-coded terminal dashboard + live event ticker
-./sniff replay logs/rssi_*.csv --web  # Replay recorded traces in the web UI
-./sniff install-service --desktop --systemd  # Add Linux app launcher / background service
-./sniff build-pyz          # Build standalone portable dist/sniff-sniff.pyz bundle
-./sniff test               # Run the full automated unit & API test suite (56 tests)
-```
-
-### Out-of-the-Box Reliability Safeguards
-* **Automatic LAN Phone Discovery:** If no phone is listed in `adb devices`, `./sniff` automatically checks `adb mdns services` and runs a fast ~1.5s parallel `/24` TCP:5555 probe (`--no-adb-discover` to disable on public/office networks).
-* **Automatic Port Fallback:** If port `8765` is busy, Sniff Sniff automatically binds the next available port (`8766–8780`) and prints the exact URLs.
-* **Graceful Standby Mode:** Even on a wired desktop with no Wi-Fi card and no phone connected yet, `./sniff` still opens the dashboard cleanly so you can hot-attach a phone live or inspect saved CSV logs.
-* **Phone Browser Access:** Open `http://<LAPTOP_LAN_IP>:8765` on your phone, or click **Phone Access** in the top bar and scan the built-in **offline SVG QR code** with your phone camera.
-
----
-
-## 4. Architectural Plan
-
-Sniff Sniff follows a strict layered pipeline where hardware readers, signal processing, room fusion, persistence, and presentation are fully decoupled:
-
-```text
-┌──────────────────────────────────────────────────────────────────────────────┐
-│                         RF RECEIVER LAYER (BaseSensor)                       │
-│  ┌────────────────────┐ ┌────────────────────┐ ┌───────────────────────────┐ │
-│  │ LaptopWifiSensor   │ │ AndroidAdbSensor   │ │ MultiApWatcher / Monitor  │ │
-│  │ Linux iw / procfs  │ │ Persistent adb sh  │ │ Unconnected APs (4s scan) │ │
-│  │ Win netsh / macOS  │ │ Auto-discover+Hot  │ │ & 10 Hz Radiotap Beacons  │ │
-│  └─────────┬──────────┘ └─────────┬──────────┘ └─────────────┬─────────────┘ │
-└────────────┼──────────────────────┼──────────────────────────┼───────────────┘
-             └──────────────────────┼──────────────────────────┘
-                                    ▼
-┌──────────────────────────────────────────────────────────────────────────────┐
-│                    SIGNAL PROCESSING & FUSION CORE (DSP)                     │
-│  • AdaptiveMotionDetector: rolling median baseline, short-term jitter (σ),   │
-│    hysteresis cooldown, AP BSSID roam reset, and auto-settle re-locking      │
-│  • RoomFusionEngine: multi-path room state (STILL / MOTION / MULTI_PATH),    │
-│    disturbance intensity (0–100%), KPI counters, and experiment markers      │
-│  • MotionNotifier: debounced desktop (`notify-send`) & local HTTP webhooks   │
-└───────────────┬──────────────────────────────────────────┬───────────────────┘
-                ▼                                          ▼
-┌───────────────────────────────┐        ┌─────────────────────────────────────┐
-│  PERSISTENCE (SessionLogger)  │        │  LOCAL HTTP + SSE SERVER (:8765)    │
-│  • Rotating CSV logs (10 MB)  │        │  • GET / (Single-Page Bootstrap 5)  │
-│  • Dynamic hot-attach rolling │        │  • GET /docs (Markdown Docs Hub)    │
-│  • Path-safe replay reader    │        │  • GET /api/events (Live SSE)       │
-└───────────────────────────────┘        │  • REST: /status /network /scan     │
-                                         │    /watchlist /adb/discover /marker │
-                                         └─────────────────────────────────────┘
-```
-
-### Repository Structure
-```text
-sniff-sniff/
-├── sniff                          # Zero-config one-command executable launcher
-├── pyproject.toml                 # PEP 621 package metadata, ruff & mypy strict config
-├── CHANGELOG.md                   # Semantic version release history
-├── docs/
-│   ├── architecture.md            # Deep engineering guide, DSP math, REST/SSE reference
-│   ├── esp32_csi.md               # ESP32-S3 52-subcarrier CSI UDP/Serial setup guide
-│   └── troubleshooting.md         # Wireless ADB, UFW firewall, Android HAL & tuning guide
-├── src/sniff_sniff/
-│   ├── config.py                  # Typed AppConfig & DetectorProfile presets
-│   ├── versioning.py              # App version, API version, live Git commit hash & date
-│   ├── logging_utils.py           # Wall-clock ANSI/JSONL logs, MOTION level & ring buffer
-│   ├── installer.py               # Linux .desktop/systemd installer & portable .pyz builder
-│   ├── doctor.py                  # Hardware, ADB, LAN IP, and UFW readiness diagnostics
-│   ├── network_info.py            # NIC specs, SensingVerdict, stickers, LAN ARP discovery
-│   ├── alerts.py                  # Debounced desktop & local webhook motion notifier
-│   ├── runtime.py                 # Sensor orchestration, live hot-attach, SSE pub/sub
-│   ├── cli.py                     # Subcommands: run, cli, doctor, find-phone, scan, monitor, install-service, build-pyz
-│   ├── dsp/                       # detector.py (AdaptiveMotionDetector) & fusion.py
-│   ├── sensors/                   # base, laptop (auto-failover), android_adb, adb_discover,
-│   │                              # ap_watcher, scanner, monitor_beacon, esp32_csi, replay
-│   ├── storage/                   # Rotating CSV SessionLogger & path-safe session loader
-│   └── web/                       # ThreadingHTTPServer, docs_renderer.py, favicon.svg & static UI
-└── tests/                         # 56 zero-dependency unit & live HTTP/SSE tests
+./sniff cli --mode auto    # Color-coded terminal sparklines + live event ticker
+./sniff replay logs/rssi_*.csv --web  # Replay saved CSV traces in the web UI
+./sniff test               # Run the automated unit, API & docs link-integrity test suite
 ```
 
 ---
 
-## 5. Tech Stack
+## Safety Defaults, Privacy & Configuration
 
-| Layer | Technology Choice | Engineering Rationale |
-| :--- | :--- | :--- |
-| **Core Runtime** | **Python 3.12+ Standard Library** (`threading`, `subprocess`, `statistics`, `struct`, `socket`, `csv`, `json`) | Zero `pip` dependencies—clones and runs immediately on any host with zero build friction |
-| **Linux RF Telemetry** | `iw`, `/proc/net/wireless`, `ip neigh`, `lspci`, `nmcli`, raw `AF_PACKET` (`ETH_P_ALL`) | Direct kernel telemetry for connected RSSI, TX/RX bitrates, retries, LAN hosts, and passive 802.11 Radiotap beacons |
-| **Cross-Platform RF** | Windows `netsh wlan` / `arp -a` · macOS `wdutil` / `system_profiler` / `arp -a` | Portable parsers behind `BaseSensor` with wired Ethernet default-route fallback |
-| **Mobile Receiver** | **Android ADB** (`adb shell cmd wifi status`, `adb mdns services`, TCP `5555` probe) | Persistent single-shell stream avoids process-spawn latency; zero Android APK required |
-| **Web Transport** | `http.server.ThreadingHTTPServer` + **Server-Sent Events (SSE)** + JSON REST | Native browser auto-reconnect, keepalive heartbeats, and non-blocking per-client queues |
-| **Frontend UI** | **Bootstrap 5.3.3 + Bootstrap Icons 1.11.3** (vendored locally) + **Vanilla ES6** + **HTML5 `<canvas>`** | 100% offline LAN operation, native Dark/Light theme, crisp 60fps waveforms, pure-JS SVG QR code, zero `innerHTML` |
-| **In-App Docs** | Custom zero-dependency **Markdown → Bootstrap HTML** renderer (`docs_renderer.py`) | Serves `/docs` straight from real `README.md` / `docs/*.md` / `CHANGELOG.md`—single source of truth |
-| **Quality & CI** | `unittest` / `pytest`, `ruff`, `mypy --strict`, GitHub Actions (`.github/workflows/ci.yml`) | Deterministic DSP, parser, binary Radiotap, security, and live SSE regression testing |
+- **Loopback-first boundary:** `./sniff laptop` binds `127.0.0.1:8765`. LAN exposure (`0.0.0.0:8765`) is explicit via `--lan`, `./sniff`, `./sniff hybrid`, or `./sniff phone` (allow only your local subnet in UFW: `sudo ufw allow from <YOUR_SUBNET> to any port 8765 proto tcp`).
+- **Injection & path-traversal hardened:** All subprocess calls use argument lists (`shell=False`) with strict regex validation on interfaces, BSSIDs, ADB targets, and webhook URLs; static assets and CSV downloads enforce strict root containment.
+- **Authorized use only:** Use Sniff Sniff strictly on your own hardware and home/authorized networks.
 
----
+| File / Directory | Tracked in Git? | Purpose & Privacy Handling |
+|---|---|---|
+| `logs/` (`rssi_*.csv`, `sniff_app.log`, `*.meta.json`) | **No** (`.gitignore`d) | Local RSSI traces and rotating app logs never leave your machine or get committed. |
+| `dist/` (`sniff-sniff.pyz`) | **No** (`.gitignore`d) | Locally built portable zipapp bundles. |
+| `tests/fixtures/sample_session.csv` | Yes (synthetic fixture) | Anonymized 14-row synthetic trace used for deterministic CI tests. |
+| Browser `localStorage` (`sniff_*_v1`) | Local browser only | Stores theme, Plain/Tech label preference, 2D node layout, and custom zone names. |
 
-## 6. Adaptive DSP Tuning Defaults
+| CLI Flag | Default | Purpose |
+|---|---|---|
+| `--mode` | `auto` | Receiver mode: `auto`, `laptop`, `phone`, or `hybrid`. |
+| `--lan` / `--port` | `false` / `8765` | Expose dashboard on `0.0.0.0` (auto-falls back to `8766–8780` if busy). |
+| `--delta-thresh` / `--std-thresh` | `2.5` / `1.2` dB | Override motion entry thresholds (also live-tunable via UI sliders). |
+| `--occupancy-hold` | `120` s | Seconds to hold `Occupied / Quiet` after motion before showing `Clear / Likely Empty`. |
+| `--log-level` / `--log-json` | `info` / `false` | Control log verbosity (`-v` debug, `-q` warning) or emit machine-readable JSONL. |
+| `--esp32-udp` / `--esp32-serial` | unset | Attach live ESP32-S3 52-subcarrier CSI stream over UDP or serial. |
 
-Each receiver class loads a tuned `DetectorProfile` automatically (adjustable live via sliders or `--delta-thresh` / `--std-thresh`):
-
-| Profile | Warmup | Enter Motion (`Δ` / `σ`) | Exit Hysteresis (`Δ` / `σ`) | Auto-Settle Recovery | Stale Timeout |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Laptop (`LAPTOP_PROFILE`)** | 8 samples | `2.5 dB` / `1.2 dB` | `1.5 dB` / `0.8 dB` (`1.0s` hold) | `4.0s` flat plateau | `4.5s` |
-| **Android ADB (`ANDROID_ADB_PROFILE`)** | 6 samples | `2.5 dB` / `1.2 dB` | `1.5 dB` / `0.8 dB` (`1.2s` hold) | `6.5s` flat plateau | `6.0s` |
-| **Unconnected AP (`WATCHLIST_PROFILE`)** | 3 sweeps | `3.0 dB` / `1.5 dB` | `1.8 dB` / `0.9 dB` (`4.0s` hold) | `16.0s` flat plateau | `20.0s` |
-
-* **Why Auto-Settle matters:** If you move your phone to another table or leave a door open, the resting RSSI shifts to a new baseline. Instead of getting stuck in `MOTION` forever, `AdaptiveMotionDetector` smoothly re-locks the baseline once jitter remains flat (`σ ≤ 0.45 dB`).
-* **Why BSSID Roam Reset matters:** If your laptop or phone roams to another mesh node or access point, the rolling buffer resets cleanly to `CALIBRATING` so AP handoffs never create false alarms.
+Full configuration reference: [docs/user/configuration.md](docs/user/configuration.md).
 
 ---
 
-## 7. Dashboard Capabilities
+## Troubleshooting
 
-* **2D Room Activity Grid ("Wi-Fi Camera" Canvas):** Interactive draggable room map of Router, Laptop, Phone, ESP32-S3, and Watched AP nodes with real-time glowing Fresnel-zone ellipses saved in `localStorage` (toggleable with the compact Link List view).
-* **Chipset Compatibility Banner & Custom App Icon:** Clearly reports `CSI & RSSI Ready`, `RSSI Ready · No Raw CSI`, or `No Wi-Fi Sensing Card`, paired with a custom Wi-Fi radar-lens browser tab & `.desktop` SVG icon.
-* **Dark & Light Theme Switcher:** Persisted in `localStorage` across `/` and `/docs`, with theme-aware `<canvas>` waveforms, room floorplan, and PNG exports.
-* **Hardware Stickers & 6 Live Modals:** Hover-safe tooltip badges plus **NIC Details**, **Phone Access + Offline QR + Live Hot-Attach**, **Deep Sensor Telemetry**, **Drop Experiment Marker**, **Saved Session Replay**, and **Live System Logs** (`/api/logs`).
-* **Rich Structured CLI Logs & Rotating Files:** Millisecond wall-clock timestamps, `NO_COLOR`-aware ANSI badges (`--log-level`, `-v`, `-q`, `--log-json`, `--log-http`), and 5 MB rotating logs in `logs/`.
+| Symptom | Cause | Fix |
+|---|---|---|
+| Phone browser cannot load `http://<IP>:8765` | Linux UFW firewall blocking port `8765` | Run `sudo ufw allow from <YOUR_SUBNET> to any port 8765 proto tcp` (exact subnet shown in `./sniff doctor`). |
+| False motion alerts when room is still | Co-channel neighbor noise or tight `Δ` threshold | Watch **Live Noise vs. Trigger Margin** and raise `Delta Δ` to `3.0–4.0 dB` or click **Recalibrate**. |
+| `adb` cannot find phone over Wi-Fi | Wireless ADB port `5555` not enabled or different subnet | Connect USB once → `adb tcpip 5555` → run `./sniff find-phone` (or click **Scan LAN & Attach Phone**). |
+| Port `8765` already in use | Another process bound to `:8765` | Sniff Sniff auto-binds the next free port (`8766–8780`) and prints the active URL. |
+| Wi-Fi stayed in monitor mode after crash | Hard `SIGKILL` during `sudo ./sniff monitor` | Restore managed mode via `sudo ip link set <iface> down && sudo iw dev <iface> set type managed && sudo ip link set <iface> up`. |
 
----
-
-## 8. Cross-Platform Support & Requirements
-
-| Platform | Live Laptop Wi-Fi | Android Phone (ADB) | LAN Discovery | Passive Monitor Mode |
-| :--- | :--- | :--- | :--- | :--- |
-| **Linux** *(primary)* | `iw` / `/proc/net/wireless` | USB & Wi-Fi ADB + auto `/24` discovery | `ip neigh` (Wi-Fi & Ethernet fallback) | Supported (`sudo ./sniff monitor`) |
-| **Windows** | `netsh wlan show interfaces` | USB & Wi-Fi ADB + auto `/24` discovery | `arp -a` | Linux-only |
-| **macOS** | `wdutil` / `system_profiler` | USB & Wi-Fi ADB + auto `/24` discovery | `arp -a` | Linux-only |
-
-* **Firewall tip for phone access on Linux (UFW):**
-  ```bash
-  sudo ufw allow from <YOUR_SUBNET> to any port 8765 proto tcp
-  ```
-* **Optional desktop/webhook motion alerts:**
-  ```bash
-  ./sniff run --lan --notify --webhook http://127.0.0.1:8123/api/webhook/rf_motion --alert-cooldown 15
-  ```
+More fixes: [docs/user/troubleshooting.md](docs/user/troubleshooting.md).
 
 ---
 
-## 9. Live REST & SSE API Snapshot
+## Repository Files, Contributing & License
 
-| Endpoint | Method | Purpose |
-| :--- | :--- | :--- |
-| `/api/events` | `GET` | Server-Sent Events (`init`, `tick`, `marker`, `topology`, `watchlist`) |
-| `/api/status` | `GET` | Full state snapshot including `build` metadata, KPIs, stickers, and `network_card.verdict` |
-| `/api/network?sweep=0\|1` | `GET` | Local NIC telemetry, chipset verdict, ADB devices, and LAN neighbor hosts |
-| `/api/adb/discover` | `POST` | Runs 3-stage LAN ADB discovery and hot-attaches newly discovered phone(s) live |
-| `/api/scan` | `GET` | On-demand nearby 2.4/5 GHz Wi-Fi AP scan with co-channel overlap warnings |
-| `/api/watchlist` | `GET` / `POST` | Inspect or toggle watched unconnected neighboring APs (`add`, `remove`, `clear`) |
-| `/api/config` | `POST` | Live-tune `delta_enter` and `std_enter` motion thresholds |
-| `/api/marker` | `POST` | Drop a named vertical bookmark onto the live chart and event timeline |
-| `/api/logs` | `GET` | Live bounded application log ring buffer (`?level=ALL\|INFO\|MOTION\|WARNING\|ERROR`) |
-| `/api/sessions` | `GET` | List, plot, or download recorded CSV traces |
+We love fellow coders and RF enthusiasts jumping in! Whether you want to add a new sensor plugin, tune DSP profiles, improve the 2D Room Grid, or expand docs, start with the standard repository files below:
 
----
+| File / Directory | Purpose |
+|---|---|
+| [LICENSE](LICENSE) | **MIT License** — free to use, modify, and share. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Local development setup, coding standards, tests, and PR guidelines. |
+| [SECURITY.md](SECURITY.md) | Loopback/LAN trust boundary, supported versions (`0.5.x`), and vulnerability reporting. |
+| [CHANGELOG.md](CHANGELOG.md) | Semantic version release history. |
+| [pyproject.toml](pyproject.toml) | PEP 621 package metadata, zero runtime dependencies, `ruff` & `mypy --strict` config. |
+| [mkdocs.yml](mkdocs.yml) | Material for MkDocs configuration for the engineering documentation portal. |
+| [docs/README.md](docs/README.md) | Full engineering documentation (architecture, API contract, OpenAPI, sensors, ADRs, runbooks). |
 
-## 10. ESP32-S3 CSI Upgrade & Portable Packaging
+### Branching Model
 
-* **ESP32-S3 52-Subcarrier CSI Plugin (Built-in):** Stream live OFDM subcarriers from an ~\$8 ESP32-S3 over UDP (`./sniff run --esp32-udp 5566`) or USB serial (`./sniff run --esp32-serial /dev/ttyUSB0`)—automatically elevating the Chipset Verdict to `CSI & RSSI Ready (ESP32-S3)`. See [ESP32-S3 CSI Guide](docs/esp32_csi.md).
-* **Single-File Portable Zipapp & Background Service:** Run `./sniff build-pyz` to build one portable `dist/sniff-sniff.pyz` (`python3 sniff-sniff.pyz`), or `./sniff install-service --desktop --systemd` for a Linux app launcher and auto-start user service.
+- **`main`** — stable release branch.
+- **`dev`** — active integration branch for new features and contributor Pull/Merge Requests (or short-lived feature branches targeting `main`/`dev`).
 
----
-
-## 11. Security, Privacy & Legal Notice
-
-* **Local-First & Loopback-Safe:** Standalone `--mode laptop` binds `127.0.0.1` by default; LAN exposure (`0.0.0.0`) is explicit via `--lan`, `--mode hybrid`, or `--mode phone`.
-* **Injection & Traversal Hardened:** No `shell=True` subprocess calls; strict regex validation on interfaces, BSSIDs, ADB targets, and webhook URLs; strict path containment on `/vendor/` and `/api/sessions/`.
-* **Private Data Never Committed:** `.gitignore` excludes `logs/`, `*.csv` (except `tests/fixtures/*.csv`), `*.meta.json`, `*.pcap*`, and `.env*`.
-* **Authorized Use Only:** Use Sniff Sniff strictly on your own hardware and home/authorized networks.
-
----
-
-## 12. Further Reading
-
-* [Architecture & Full REST/SSE API Reference](docs/architecture.md)
-* [ESP32-S3 Subcarrier CSI Plugin Guide](docs/esp32_csi.md)
-* [Troubleshooting (Wireless ADB, UFW Firewall, Sensitivity Tuning)](docs/troubleshooting.md)
-* [Release Changelog](CHANGELOG.md)
+Tests: `./sniff test` (zero external dependencies).
