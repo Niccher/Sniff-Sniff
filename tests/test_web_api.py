@@ -76,14 +76,20 @@ class TestWebDashboardApi(unittest.TestCase):
         self.assertIn("/vendor/bootstrap/bootstrap.min.css", html)
         self.assertIn("/vendor/bootstrap-icons/bootstrap-icons.min.css", html)
 
-        # Verify vendored Bootstrap & icon assets serve cleanly
+        # Verify vendored Bootstrap, icon, and offline QR assets serve cleanly
         for asset in (
             "/vendor/bootstrap/bootstrap.min.css",
             "/vendor/bootstrap/bootstrap.bundle.min.js",
             "/vendor/bootstrap-icons/bootstrap-icons.min.css",
+            "/qr.js",
         ):
             code, _ = self._request("GET", asset)
             self.assertEqual(code, 200, f"Expected 200 for {asset}")
+
+        # Verify cache-busting query string & live footer replaced template placeholders
+        self.assertNotIn("{{ASSET_VERSION}}", html)
+        self.assertNotIn("{{COMMIT_HASH}}", html)
+        self.assertIn("Commit", html)
 
         # Verify static traversal is blocked
         bad_code, _ = self._request("GET", "/vendor/../../pyproject.toml")
@@ -93,9 +99,42 @@ class TestWebDashboardApi(unittest.TestCase):
         self.assertEqual(status, 200)
         data = json.loads(text)
         self.assertEqual(data["mode"], "replay")
+        self.assertIn("build", data)
+        self.assertIn("commit_hash", data["build"])
         self.assertIn("thresholds", data)
         self.assertIn("kpis", data)
         self.assertIn("sensor_stickers", data)
+
+    def test_docs_hub_and_live_sse_stream(self) -> None:
+        code, docs_html = self._request("GET", "/docs?page=architecture")
+        self.assertEqual(code, 200)
+        self.assertIn("Architecture", docs_html)
+        self.assertNotIn("{{COMMIT_HASH}}", docs_html)
+
+        code, docs_json = self._request("GET", "/api/docs?page=changelog")
+        self.assertEqual(code, 200)
+        parsed = json.loads(docs_json)
+        self.assertEqual(parsed["slug"], "changelog")
+        self.assertIn("0.2.0", parsed["html"])
+
+        # Live SSE stream check: verify `event: init` and at least one `event: tick`
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
+        try:
+            conn.request("GET", "/api/events")
+            res = conn.getresponse()
+            self.assertEqual(res.status, 200)
+            self.assertIn("text/event-stream", res.getheader("Content-Type", ""))
+            seen_events: set[str] = set()
+            for _ in range(20):
+                line = res.readline().decode("utf-8", errors="ignore").strip()
+                if line.startswith("event: "):
+                    seen_events.add(line.split("event: ", 1)[1])
+                if {"init", "tick"}.issubset(seen_events):
+                    break
+            self.assertIn("init", seen_events)
+            self.assertIn("tick", seen_events)
+        finally:
+            conn.close()
 
     def test_marker_network_and_scan_endpoints(self) -> None:
         status, text = self._request("POST", "/api/marker", {"note": "Walked past desk"})

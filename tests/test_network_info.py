@@ -14,6 +14,7 @@ from sniff_sniff.network_info import (
     build_laptop_stickers,
     build_phone_stickers,
     freq_to_band_and_channel,
+    parse_arp_a,
     parse_ip_neigh,
     parse_iw_dev_details,
     parse_iw_phy_modes,
@@ -113,6 +114,30 @@ Station 4c:f9:5d:c3:2b:34 (on wlp2s0)
         self.assertEqual(len(short_devs), 1)
         self.assertEqual(short_devs[0].interface, "wlp2s0")
         self.assertEqual(short_devs[0].role, "Gateway / Router")
+
+    def test_parse_arp_a_windows_and_macos(self) -> None:
+        win_arp = """
+Interface: 192.168.1.50 --- 0xc
+  Internet Address      Physical Address      Type
+  192.168.1.1           00-11-22-33-44-55     dynamic
+  192.168.1.76          ee-07-2d-90-75-be     dynamic
+  192.168.1.255         ff-ff-ff-ff-ff-ff     static
+"""
+        w_devs = parse_arp_a(
+            win_arp, local_ip="192.168.1.50", gateway_ip="192.168.1.1", phone_ips={"192.168.1.76"}
+        )
+        self.assertEqual([d.ip for d in w_devs], ["192.168.1.1", "192.168.1.50", "192.168.1.76"])
+        self.assertEqual(w_devs[0].mac, "00:11:22:33:44:55")
+        self.assertEqual(w_devs[2].role, "ADB Phone")
+
+        mac_arp = """
+? (192.168.1.1) at 0:11:22:33:44:55 on en0 ifscope [ethernet]
+? (192.168.1.88) at aa:bb:cc:dd:ee:0f on en0 ifscope [ethernet]
+"""
+        m_devs = parse_arp_a(mac_arp, gateway_ip="192.168.1.1")
+        self.assertEqual(len(m_devs), 2)
+        self.assertEqual(m_devs[0].mac, "00:11:22:33:44:55")
+        self.assertEqual(m_devs[0].interface, "en0")
 
     def test_sticker_builders(self) -> None:
         nic = NetworkCardInfo(

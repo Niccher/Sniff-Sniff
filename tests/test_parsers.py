@@ -11,8 +11,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from sniff_sniff.config import validate_adb_target, validate_interface_name
 from sniff_sniff.doctor import parse_adb_devices_output, parse_iw_dev_interfaces, parse_iw_link
 from sniff_sniff.sensors.android_adb import parse_adb_wifi_status_line
-from sniff_sniff.sensors.laptop import parse_proc_net_wireless
-from sniff_sniff.sensors.scanner import parse_adb_scan_results, parse_nmcli_scan_output
+from sniff_sniff.sensors.laptop import (
+    parse_macos_wifi_info,
+    parse_proc_net_wireless,
+    parse_windows_netsh_interface,
+)
+from sniff_sniff.sensors.scanner import (
+    parse_adb_scan_results,
+    parse_netsh_scan_output,
+    parse_nmcli_scan_output,
+)
 
 
 class TestParsers(unittest.TestCase):
@@ -101,6 +109,50 @@ ABC12345               unauthorized usb:1-2
             validate_interface_name("wlp2s0; rm -rf /")
         with self.assertRaises(ValueError):
             validate_adb_target("192.168.1.1 && id")
+
+    def test_windows_and_macos_wifi_parsers(self) -> None:
+        win_iface = """
+    Name                   : Wi-Fi
+    SSID                   : Porpoise
+    BSSID                  : 4c:f9:5d:c3:2b:34
+    Channel                : 7
+    Receive rate (Mbps)    : 144.4
+    Transmit rate (Mbps)   : 130
+    Signal                 : 84%
+"""
+        w_sample = parse_windows_netsh_interface(win_iface, 500.0)
+        self.assertIsNotNone(w_sample)
+        assert w_sample is not None
+        self.assertEqual(w_sample.ssid, "Porpoise")
+        self.assertEqual(w_sample.rssi, -58.0)
+        self.assertEqual(w_sample.freq_mhz, 2442)
+        self.assertEqual(w_sample.tx_mbps, 130.0)
+
+        mac_out = """
+WIFI
+    SSID                 : Porpoise
+    BSSID                : 4c:f9:5d:c3:2b:34
+    RSSI                 : -47 dBm
+    Tx Rate              : 240 Mbps
+"""
+        m_sample = parse_macos_wifi_info(mac_out, 501.0)
+        self.assertIsNotNone(m_sample)
+        assert m_sample is not None
+        self.assertEqual(m_sample.rssi, -47.0)
+        self.assertEqual(m_sample.tx_mbps, 240.0)
+
+        win_scan = """
+SSID 1 : Porpoise
+    Authentication          : WPA2-Personal
+    BSSID 1                 : 4c:f9:5d:c3:2b:34
+         Signal             : 90%
+         Channel            : 7
+"""
+        w_aps = parse_netsh_scan_output(win_scan)
+        self.assertEqual(len(w_aps), 1)
+        self.assertEqual(w_aps[0].ssid, "Porpoise")
+        self.assertEqual(w_aps[0].rssi_dbm, -55)
+        self.assertEqual(w_aps[0].freq_mhz, 2442)
 
 
 if __name__ == "__main__":
