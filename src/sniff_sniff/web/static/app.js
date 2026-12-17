@@ -13,6 +13,23 @@
 
   const PALETTE = ["#38bdf8", "#f59e0b", "#a78bfa", "#34d399", "#fb7185"];
   const MAX_POINTS = 180;
+  const CUSTOM_LABELS_KEY = "sniff_custom_labels_v1";
+
+  function loadCustomLabels() {
+    try {
+      const raw = window.localStorage.getItem(CUSTOM_LABELS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveCustomLabels(map) {
+    try {
+      window.localStorage.setItem(CUSTOM_LABELS_KEY, JSON.stringify(map));
+    } catch (_) {}
+  }
 
   const state = {
     viewFilter: "all", // "all" | "laptop" | "phone"
@@ -23,13 +40,19 @@
     sensorStickers: {},
     latestSensors: [],
     latestById: {},
+    customLabels: loadCustomLabels(),
     sensorCardSignature: "",
     sensorCardRefs: new Map(),
+    rfMapSignature: "",
+    rfMapRefs: new Map(),
     networkCard: null,
     paused: false,
     soundEnabled: false,
+    browserNotifyEnabled: false,
+    lastBrowserNotifyAt: 0,
     audioCtx: null,
     replayData: null,
+    replayFilename: "",
     evtSource: null,
     lanUrl: window.location.origin,
   };
@@ -53,10 +76,13 @@
     chartLegend: document.getElementById("chartLegend"),
     signalChart: document.getElementById("signalChart"),
     heatmapStrip: document.getElementById("heatmapStrip"),
+    rfMapContainer: document.getElementById("rfMapContainer"),
     sensorGrid: document.getElementById("sensorGrid"),
     btnRecalibrate: document.getElementById("btnRecalibrate"),
     btnPause: document.getElementById("btnPause"),
     btnSound: document.getElementById("btnSound"),
+    btnBrowserNotify: document.getElementById("btnBrowserNotify"),
+    btnExportPng: document.getElementById("btnExportPng"),
     deltaSlider: document.getElementById("deltaSlider"),
     stdSlider: document.getElementById("stdSlider"),
     deltaVal: document.getElementById("deltaVal"),
@@ -86,6 +112,7 @@
     nicModalTableBody: document.getElementById("nicModalTableBody"),
     ufwHintCode: document.getElementById("ufwHintCode"),
     btnCopyUfw: document.getElementById("btnCopyUfw"),
+    phoneQrWrap: document.getElementById("phoneQrWrap"),
     phoneUrlInput: document.getElementById("phoneUrlInput"),
     btnCopyPhoneUrl: document.getElementById("btnCopyPhoneUrl"),
     adbDeviceList: document.getElementById("adbDeviceList"),
@@ -95,6 +122,7 @@
     markerNoteInput: document.getElementById("markerNoteInput"),
     replayModalLabel: document.getElementById("replayModalLabel"),
     replayLegend: document.getElementById("replayLegend"),
+    replayExportPngBtn: document.getElementById("replayExportPngBtn"),
     replayDownloadBtn: document.getElementById("replayDownloadBtn"),
     replayChart: document.getElementById("replayChart"),
     replayMeta: document.getElementById("replayMeta"),
@@ -201,6 +229,147 @@
     const m = Math.floor(s / 60);
     const rem = s % 60;
     return m > 0 ? `${m}m ${rem}s` : `${Number(sec || 0).toFixed(1)}s`;
+  }
+
+  function displaySensorLabel(sensor) {
+    return state.customLabels[sensor.sensor_id] || sensor.label;
+  }
+
+  function promptRenameSensor(sensorId, fallbackLabel) {
+    const current = state.customLabels[sensorId] || fallbackLabel;
+    const next = window.prompt("Assign a custom room name for this receiver (leave blank to reset):", current);
+    if (next === null) return;
+    const trimmed = next.trim().slice(0, 40);
+    if (trimmed) {
+      state.customLabels[sensorId] = trimmed;
+      showToast(`Renamed receiver to "${trimmed}"`);
+    } else {
+      delete state.customLabels[sensorId];
+      showToast("Reset receiver name to default");
+    }
+    saveCustomLabels(state.customLabels);
+    state.sensorCardSignature = "";
+    state.rfMapSignature = "";
+    redrawLive();
+  }
+
+  function exportCanvasPng(canvas, filename) {
+    if (!canvas) return;
+    try {
+      const link = document.createElement("a");
+      link.download = filename;
+      link.href = canvas.toDataURL("image/png");
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast(`Exported ${filename}`);
+    } catch (_) {
+      showToast("PNG export failed");
+    }
+  }
+
+  function renderPhoneQr(url) {
+    if (!el.phoneQrWrap || !window.SniffQR) return;
+    el.phoneQrWrap.textContent = "";
+    el.phoneQrWrap.appendChild(window.SniffQR.createSvgElement(url, 176));
+  }
+
+  function sendBrowserNotification(message) {
+    if (!state.browserNotifyEnabled || !("Notification" in window)) return;
+    if (window.Notification.permission !== "granted") return;
+    const now = Date.now();
+    if (now - state.lastBrowserNotifyAt < 10000) return;
+    state.lastBrowserNotifyAt = now;
+    try {
+      new window.Notification("Sniff Sniff — RF Motion Detected", { body: message });
+    } catch (_) {}
+  }
+
+  function renderRfLinkMap(sensors) {
+    if (!el.rfMapContainer) return;
+    const visible = (sensors || []).filter(matchesFilter);
+    const sig =
+      visible.map((s) => `${s.sensor_id}:${displaySensorLabel(s)}`).join("|") + `::${state.viewFilter}`;
+
+    if (sig !== state.rfMapSignature) {
+      state.rfMapSignature = sig;
+      state.rfMapRefs.clear();
+      disposeTooltips(el.rfMapContainer);
+      el.rfMapContainer.textContent = "";
+
+      if (visible.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "text-secondary small";
+        empty.textContent = "No active receivers matching the current filter.";
+        el.rfMapContainer.appendChild(empty);
+        return;
+      }
+
+      for (const s of visible) {
+        const row = document.createElement("div");
+        row.className = "rf-link-row";
+
+        const routerNode = document.createElement("div");
+        routerNode.className = "rf-node";
+        const rLeft = document.createElement("div");
+        rLeft.className = "d-flex align-items-center gap-2 text-truncate";
+        const rText = document.createElement("span");
+        rText.className = "small fw-semibold text-truncate";
+        rText.textContent = s.ssid || state.networkCard?.ssid || "Wi-Fi Router";
+        rLeft.append(createIcon("bi-router", "text-primary"), rText);
+        routerNode.appendChild(rLeft);
+
+        const linkLine = document.createElement("div");
+        linkLine.className = "rf-link-line";
+        const pill = document.createElement("span");
+        pill.className = "rf-link-pill font-monospace";
+        pill.textContent = "-- dBm";
+        linkLine.appendChild(pill);
+
+        const rxNode = document.createElement("div");
+        rxNode.className = "rf-node";
+        const rxLeft = document.createElement("div");
+        rxLeft.className = "d-flex align-items-center gap-2 text-truncate";
+        const isPhone = s.kind === "android_adb" || s.sensor_id.includes("phone");
+        const rxName = document.createElement("span");
+        rxName.className = "small fw-semibold text-truncate";
+        rxName.textContent = displaySensorLabel(s);
+        rxLeft.append(
+          createIcon(isPhone ? "bi-phone" : "bi-laptop", isPhone ? "text-warning" : "text-info"),
+          rxName
+        );
+
+        const renameBtn = document.createElement("button");
+        renameBtn.type = "button";
+        renameBtn.className = "btn btn-sm btn-link text-secondary p-0";
+        renameBtn.setAttribute("data-bs-toggle", "tooltip");
+        renameBtn.setAttribute("data-bs-title", "Rename room label");
+        renameBtn.appendChild(createIcon("bi-pencil"));
+        renameBtn.addEventListener("click", () => promptRenameSensor(s.sensor_id, s.label));
+
+        rxNode.append(rxLeft, renameBtn);
+        row.append(routerNode, linkLine, rxNode);
+        el.rfMapContainer.appendChild(row);
+        state.rfMapRefs.set(s.sensor_id, { rText, linkLine, pill, rxName });
+      }
+      initTooltips(el.rfMapContainer);
+    }
+
+    for (const s of visible) {
+      const ref = state.rfMapRefs.get(s.sensor_id);
+      if (!ref) continue;
+      if (s.ssid) ref.rText.textContent = s.ssid;
+      ref.rxName.textContent = displaySensorLabel(s);
+      ref.pill.textContent = `${formatVal(s.rssi, " dBm")} · Δ${formatVal(s.delta, " dB")}`;
+      ref.linkLine.className =
+        s.state === "MOTION"
+          ? "rf-link-line rf-motion"
+          : s.state === "STILL"
+          ? "rf-link-line rf-still"
+          : s.state === "CALIBRATING"
+          ? "rf-link-line rf-calibrating"
+          : "rf-link-line";
+    }
   }
 
   function playAlertBeep() {
@@ -478,7 +647,7 @@
 
   function patchSensorCard(ref, s) {
     ref.card.classList.toggle("is-motion", s.state === "MOTION");
-    ref.titleText.textContent = s.label;
+    ref.titleText.textContent = displaySensorLabel(s);
     ref.badge.className = stateBadgeClass(s.state);
     ref.badge.textContent = s.state;
     ref.metricEls.rssi.textContent = formatVal(s.rssi, " dB");
@@ -529,7 +698,7 @@
         const sw = document.createElement("span");
         sw.className = "legend-swatch";
         sw.style.backgroundColor = sensorColor(s.sensor_id);
-        item.append(sw, document.createTextNode(s.label));
+        item.append(sw, document.createTextNode(displaySensorLabel(s)));
         el.chartLegend.appendChild(item);
       }
 
@@ -1069,6 +1238,7 @@
   }
 
   async function openReplayModal(filename) {
+    state.replayFilename = filename;
     el.replayModalLabel.textContent = `Session Replay — ${filename}`;
     el.replayDownloadBtn.href = `/api/sessions/${encodeURIComponent(filename)}/download`;
     el.replayDownloadBtn.download = filename;
@@ -1116,6 +1286,7 @@
     if (state.history.length > 0) {
       const latest = state.history[state.history.length - 1].raw;
       renderBanner(latest);
+      renderRfLinkMap(latest.sensors);
       renderSensors(latest.sensors);
     }
     drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
@@ -1126,7 +1297,10 @@
     if (tick.latest_event) {
       state.events.push(tick.latest_event);
       if (state.events.length > 120) state.events.shift();
-      if (tick.latest_event.kind === "MOTION_START") playAlertBeep();
+      if (tick.latest_event.kind === "MOTION_START") {
+        playAlertBeep();
+        sendBrowserNotification(tick.latest_event.message);
+      }
       renderEvents();
     }
     if (tick.kpis) renderKpis(tick.kpis);
@@ -1150,6 +1324,7 @@
     state.lanUrl = lanUrl;
     el.lanUrlInline.textContent = lanUrl;
     el.phoneUrlInput.value = lanUrl;
+    renderPhoneQr(lanUrl);
 
     if (status.thresholds) {
       el.deltaSlider.value = String(status.thresholds.delta_enter);
@@ -1167,6 +1342,7 @@
     renderEvents();
     if (status.latest) {
       renderBanner(status.latest);
+      renderRfLinkMap(status.latest.sensors);
       renderSensors(status.latest.sensors);
     }
     drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
@@ -1275,6 +1451,40 @@
       state.soundEnabled ? "Alert: ON" : "Alert: OFF"
     );
     if (state.soundEnabled) playAlertBeep();
+  });
+
+  el.btnBrowserNotify.addEventListener("click", async () => {
+    if (!("Notification" in window)) {
+      showToast("Browser notifications are not supported on this device");
+      return;
+    }
+    if (!state.browserNotifyEnabled && window.Notification.permission !== "granted") {
+      const perm = await window.Notification.requestPermission();
+      if (perm !== "granted") {
+        showToast("Notification permission denied");
+        return;
+      }
+    }
+    state.browserNotifyEnabled = !state.browserNotifyEnabled;
+    el.btnBrowserNotify.className = state.browserNotifyEnabled
+      ? "btn btn-sm btn-warning"
+      : "btn btn-sm btn-outline-secondary";
+    setButtonLabel(
+      el.btnBrowserNotify,
+      state.browserNotifyEnabled ? "bi-bell-fill" : "bi-bell-slash",
+      state.browserNotifyEnabled ? "Notify: ON" : "Notify: OFF"
+    );
+    showToast(state.browserNotifyEnabled ? "Browser motion alerts ON" : "Browser motion alerts OFF");
+  });
+
+  el.btnExportPng.addEventListener("click", () => {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    exportCanvasPng(el.signalChart, `sniff_live_${stamp}.png`);
+  });
+
+  el.replayExportPngBtn.addEventListener("click", () => {
+    const base = (state.replayFilename || "session").replace(/\.csv$/i, "");
+    exportCanvasPng(el.replayChart, `sniff_replay_${base}.png`);
   });
 
   el.deltaSlider.addEventListener("input", () => {

@@ -49,10 +49,11 @@
           <i class="bi bi-motherboard me-1"></i>NIC Details
         </button>
 
-        <a class="btn btn-sm btn-outline-secondary" href="/docs" target="_blank" rel="noopener noreferrer"
-           data-bs-toggle="tooltip" data-bs-title="Open full offline documentation hub">
+        <button class="btn btn-sm btn-outline-secondary" type="button"
+                data-bs-toggle="offcanvas" data-bs-target="#docsOffcanvas" aria-controls="docsOffcanvas"
+                data-bs-toggle-tip="tooltip">
           <i class="bi bi-book me-1"></i>Docs
-        </a>
+        </button>
 
         <button class="btn btn-sm btn-outline-secondary" type="button" id="btnHelpPopover"
                 data-bs-toggle="popover" data-bs-placement="bottom" data-bs-trigger="focus"
@@ -159,6 +160,14 @@
                   data-bs-toggle="tooltip" data-bs-title="Play an audible Web Audio beep whenever motion starts">
             <i class="bi bi-volume-mute me-1"></i>Alert: OFF
           </button>
+          <button class="btn btn-sm btn-outline-secondary" id="btnBrowserNotify" type="button"
+                  data-bs-toggle="tooltip" data-bs-title="Send browser notifications on motion (10s debounce)">
+            <i class="bi bi-bell-slash me-1"></i>Notify: OFF
+          </button>
+          <button class="btn btn-sm btn-outline-secondary" id="btnExportPng" type="button"
+                  data-bs-toggle="tooltip" data-bs-title="Download current live waveform chart as a PNG image">
+            <i class="bi bi-camera me-1"></i>PNG
+          </button>
         </div>
       </div>
       <div class="card-body">
@@ -179,6 +188,24 @@
             </small>
           </div>
           <div class="heatmap-strip" id="heatmapStrip" aria-label="Recent room motion timeline"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2b. Visual RF Link Topology (Mini Room Map with Editable Room Labels) -->
+    <section class="card sniff-card mb-3">
+      <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <h6 class="mb-0 d-flex align-items-center gap-2">
+          <i class="bi bi-diagram-3 text-info"></i>
+          <span>Live RF Link Map</span>
+        </h6>
+        <small class="text-secondary">
+          Click <i class="bi bi-pencil"></i> on any receiver to assign a custom room label (saved locally)
+        </small>
+      </div>
+      <div class="card-body py-3">
+        <div class="rf-map-grid" id="rfMapContainer">
+          <div class="text-secondary small">Waiting for active RF links…</div>
         </div>
       </div>
     </section>
@@ -462,8 +489,11 @@
         </div>
         <div class="modal-body">
           <p class="small text-secondary">
-            Open this address in Chrome or Safari on your phone (connected to the same home Wi-Fi):
+            Scan this offline QR code with your phone camera or open the URL below on the same home Wi-Fi:
           </p>
+          <div class="text-center mb-3">
+            <div id="phoneQrWrap" class="d-inline-block p-2 rounded bg-white shadow-sm"></div>
+          </div>
           <div class="input-group mb-3">
             <input type="text" class="form-control font-monospace" id="phoneUrlInput" readonly value="Detecting LAN URL…" />
             <button class="btn btn-info" type="button" id="btnCopyPhoneUrl">
@@ -531,15 +561,71 @@
         <div class="modal-body">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
             <div class="d-flex flex-wrap gap-2" id="replayLegend"></div>
-            <a class="btn btn-sm btn-primary" id="replayDownloadBtn" href="#" download>
-              <i class="bi bi-download me-1"></i>Download CSV
-            </a>
+            <div class="d-flex gap-2">
+              <button class="btn btn-sm btn-outline-secondary" id="replayExportPngBtn" type="button">
+                <i class="bi bi-camera me-1"></i>Save PNG
+              </button>
+              <a class="btn btn-sm btn-primary" id="replayDownloadBtn" href="#" download>
+                <i class="bi bi-download me-1"></i>Download CSV
+              </a>
+            </div>
           </div>
           <div class="canvas-wrap">
             <canvas id="replayChart" aria-label="Saved CSV session waveform"></canvas>
           </div>
           <p class="small text-secondary mt-2 mb-0" id="replayMeta"></p>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Docs Bootstrap Offcanvas Drawer (links to full /docs hub) -->
+  <div class="offcanvas offcanvas-end" tabindex="-1" id="docsOffcanvas" aria-labelledby="docsOffcanvasLabel">
+    <div class="offcanvas-header border-bottom border-secondary-subtle">
+      <h5 class="offcanvas-title d-flex align-items-center gap-2" id="docsOffcanvasLabel">
+        <i class="bi bi-book text-info"></i>
+        <span>Quick Docs</span>
+      </h5>
+      <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+    </div>
+    <div class="offcanvas-body small">
+      <p class="text-secondary">
+        Inspect reference guides without leaving the live waveform, or open the full offline documentation hub in a new tab.
+      </p>
+
+      <div class="d-grid gap-2 mb-3">
+        <a href="/docs?page=quickstart" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">
+          <i class="bi bi-box-arrow-up-right me-1"></i>Open Full Documentation Hub (/docs)
+        </a>
+      </div>
+
+      <h6 class="text-uppercase text-secondary small fw-semibold mt-3">One-Command Shortcuts</h6>
+      <pre class="doc-pre rounded p-2 border border-secondary-subtle mb-3"><code>./sniff              # Auto LAN web UI
+./sniff laptop       # Laptop only
+./sniff phone        # Phone only (ADB)
+./sniff hybrid       # Laptop + Phone
+./sniff doctor       # Hardware check
+./sniff scan         # Nearby Wi-Fi APs
+./sniff test         # Run test suite</code></pre>
+
+      <h6 class="text-uppercase text-secondary small fw-semibold">Documentation Pages</h6>
+      <div class="list-group list-group-flush mb-3">
+        <a href="/docs?page=quickstart" target="_blank" rel="noopener noreferrer" class="list-group-item list-group-item-action bg-transparent">
+          <i class="bi bi-rocket-takeoff text-info me-2"></i>Quickstart &amp; Overview
+        </a>
+        <a href="/docs?page=architecture" target="_blank" rel="noopener noreferrer" class="list-group-item list-group-item-action bg-transparent">
+          <i class="bi bi-diagram-3 text-info me-2"></i>Architecture &amp; REST/SSE API
+        </a>
+        <a href="/docs?page=troubleshooting" target="_blank" rel="noopener noreferrer" class="list-group-item list-group-item-action bg-transparent">
+          <i class="bi bi-wrench-adjustable text-info me-2"></i>Troubleshooting (ADB, UFW, Tuning)
+        </a>
+        <a href="/docs?page=changelog" target="_blank" rel="noopener noreferrer" class="list-group-item list-group-item-action bg-transparent">
+          <i class="bi bi-clock-history text-info me-2"></i>Release Changelog
+        </a>
+      </div>
+
+      <div class="alert alert-secondary mb-0">
+        <strong>RSSI vs. CSI reminder:</strong> Consumer laptop Wi-Fi and unrooted Android devices expose 1-dBm RSSI (great for room tripwire &amp; motion intensity), not raw 52-subcarrier CSI imaging.
       </div>
     </div>
   </div>
@@ -555,6 +641,7 @@
   </div>
 
   <script src="/vendor/bootstrap/bootstrap.bundle.min.js?v={{ASSET_VERSION}}"></script>
+  <script src="/qr.js?v={{ASSET_VERSION}}"></script>
   <script src="/app.js?v={{ASSET_VERSION}}"></script>
 </body>
 </html>
