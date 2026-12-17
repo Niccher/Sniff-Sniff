@@ -18,14 +18,17 @@ CsvReplaySensor     ──┘          │                                      
 
 | Module | Purpose |
 | :--- | :--- |
-| `sniff` (root launcher) | Self-sustaining one-command entry script (`./sniff`, `./sniff laptop`, `./sniff phone`, `./sniff hybrid`, `./sniff test`). |
+| `sniff` (root launcher) | Self-sustaining one-command entry script (`./sniff`, `./sniff laptop`, `./sniff phone`, `./sniff hybrid`, `./sniff install-service`, `./sniff build-pyz`, `./sniff test`). |
 | `sniff_sniff.versioning` | Single source of truth for `APP_VERSION`, `API_VERSION`, and cached Git commit hash & date (`get_build_info()`). |
+| `sniff_sniff.logging_utils` | Accessible wall-clock ANSI/JSONL formatters (`NO_COLOR`-aware), custom `MOTION` level (`25`), rotating file handler, and thread-safe 250-entry ring buffer for `/api/logs`. |
+| `sniff_sniff.installer` | Rootless Linux `.desktop` + user `systemd` installer and `zipapp` builder packaging code, vendored assets, and docs into `dist/sniff-sniff.pyz`. |
 | `sniff_sniff.alerts` | Non-blocking `MotionNotifier` supporting debounced desktop alerts (`notify-send`) and validated `http(s)` webhooks. |
 | `sniff_sniff.config` | Typed `AppConfig`, `RunMode` (`auto`, `laptop`, `phone`, `hybrid`), `DetectorProfile` presets, and input validators. |
 | `sniff_sniff.doctor` | Inspects wireless hardware, ADB devices, LAN IP, and UFW rules. |
-| `sniff_sniff.network_info` | Inspects local NIC specs (Linux `iw`/`lspci` with wired Ethernet default-route fallback), Android device properties, hardware stickers, and LAN discovery (`ip neigh` on Linux, `arp -a` on Windows/macOS). |
-| `sniff_sniff.sensors.laptop` | Cross-platform laptop Wi-Fi RSSI sensor (Linux `iw`/`/proc/net/wireless`, Windows `netsh`, macOS `wdutil`/`system_profiler`). |
-| `sniff_sniff.web.docs_renderer` | Zero-dependency, HTML-escaped GFM Markdown renderer powering `/docs` and `/api/docs` straight from repository `.md` files. |
+| `sniff_sniff.network_info` | Inspects local NIC specs (Linux `iw`/`lspci` with wired Ethernet default-route fallback), `SensingVerdict`, Android device properties, hardware stickers, and LAN discovery (`ip neigh` on Linux, `arp -a` on Windows/macOS). |
+| `sniff_sniff.sensors.laptop` | Cross-platform laptop Wi-Fi RSSI sensor with automatic Linux wireless interface failover (`wlp2s0` → USB `wlan1`). |
+| `sniff_sniff.sensors.esp32_csi` | Zero-dependency ESP32-S3 CSI receiver over UDP (`--esp32-udp`) or Linux `termios` serial (`--esp32-serial`), parsing Espressif `CSI_DATA` CSV and compact JSON frames. |
+| `sniff_sniff.web.docs_renderer` | Zero-dependency, HTML-escaped GFM Markdown renderer (with escaped-pipe `\|` table support and `.pyz` `importlib.resources` loading) powering `/docs` and `/api/docs`. |
 | `sniff_sniff.sensors.android_adb` | Maintains a single persistent `adb -s <target> shell` stream, cleans up its remote keepalive ping via shell `trap`, and reconnects with exponential backoff (`2s → 15s`). |
 | `sniff_sniff.sensors.scanner` | Non-root nearby AP scanner (`nmcli` on Linux + `cmd wifi list-scan-results` on Android) with co-channel overlap detection. |
 | `sniff_sniff.sensors.replay` | Deterministic CSV playback sensor supporting both 1-sensor and multi-sensor logs. |
@@ -43,8 +46,10 @@ CsvReplaySensor     ──┘          │                                      
 | `GET /docs?page=<slug>` | Full offline documentation hub rendered from `README.md`, `docs/*.md`, and `CHANGELOG.md`. |
 | `GET /api/docs?page=<slug>` | JSON payload with rendered documentation HTML and navigation catalog. |
 | `GET /vendor/...` | Offline-vendored Bootstrap CSS/JS (with Popper) and Bootstrap Icons font/CSS. |
+| `GET /favicon.svg` / `GET /favicon.ico` | Custom Sniff Sniff Wi-Fi radar-lens SVG app/tab icon. |
 | `GET /qr.js` | Offline pure-JS ISO 18004 SVG QR code encoder for Phone Access modal. |
 | `GET /api/status` | Full bootstrap payload (`build` version/commit metadata, mode, KPIs, thresholds, stickers, NIC info, history, markers, events). |
+| `GET /api/logs?level=ALL&limit=120` | Live bounded in-memory application log ring buffer powering the Web UI Live System Logs modal. |
 | `GET /api/events` | Server-Sent Events stream emitting `init`, `tick`, and `marker` events plus `: keepalive` heartbeats. |
 | `GET /api/network?sweep=0\|1` | Local NIC telemetry, connected ADB devices, and LAN neighbor table (`sweep=1` runs a polite `/24` ARP probe). |
 | `GET /api/scan` | On-demand nearby Wi-Fi AP scan from laptop and connected ADB phone(s) with co-channel flags. |
@@ -63,12 +68,13 @@ CsvReplaySensor     ──┘          │                                      
 The dashboard puts all primary monitoring and inventory panels on a **single responsive page** and uses **Bootstrap 5 Modals, Tooltips, and Popovers** to expose deeper information without cluttering phone screens:
 * **Tooltips** on every hardware sticker (e.g., `Intel Wireless 8265`, `iwlwifi`, `Monitor OK`, `TECNO CM6`, `Android 16`, `mt6789`) and every KPI tile.
 * **Popovers** for contextual explanations (how RSSI/Fresnel sensing works, how `Δ` and `σ` thresholds interact).
-* **5 Modals** for additional deep-dive data:
+* **6 Modals** for additional deep-dive data:
   1. **NIC & RF Hardware Details** (full PCI/driver/modes table + copyable UFW rule).
-  2. **Phone Access & ADB Status** (LAN URL copy box + live USB/TCP ADB devices).
+  2. **Phone Access & ADB Status** (LAN URL copy box + offline SVG QR + live USB/TCP ADB discovery).
   3. **Sensor Deep Telemetry** (expanded stickers, BSSID, TX/RX bitrates, avg signal floor, peak Δ, auto-settle count).
   4. **Drop Experiment Marker** (custom chart bookmark input).
   5. **Saved Session Replay** (dedicated `<canvas>` modal so inspecting old CSVs never interrupts the live stream).
+  6. **Live System Logs** (real-time `/api/logs` viewer with level filters and 2.5s auto-refresh).
 
 ## Security & Privacy Model
 * **Loopback-first:** Standalone `--mode laptop` binds `127.0.0.1` by default; LAN binding (`0.0.0.0`) is explicit via `--lan`, `--mode hybrid`, or `--mode phone`.

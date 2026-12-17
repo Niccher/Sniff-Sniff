@@ -14,7 +14,7 @@ Sniff Sniff automatically inspects your Wi-Fi chipset at startup and displays a 
 | :--- | :--- | :--- | :--- |
 | **Tier 1: RSSI Wi-Fi Vision** *(Built-in)* | Any standard Linux, Windows, or macOS Wi-Fi card + optional Android phone via ADB | Room presence, walking tripwire, multi-path zone activity (`Laptop` vs. `Phone`), disturbance intensity (`0–100%`), and multi-angle neighboring AP shifts | **Ready immediately** (zero extra hardware) |
 | **Tier 1+: Passive 10 Hz Monitor Mode** | Monitor-capable Linux card (e.g., Intel 8265, Atheros, USB adapters) | ~10 Hz passive beacon RSSI across **every** router on a channel with zero network connection required | **Built-in** (`sudo ./sniff monitor -c 7`) |
-| **Tier 2: Raw CSI Wi-Fi Camera** *(Hardware Upgrade)* | ESP32-S3 (~\$8 USB) or Intel AX200 / AX210 / 5300 (PicoScenes) | 52–256 subcarrier amplitude + phase for fine gesture, breathing, and neural pose reconstruction | **Pluggable** via `BaseSensor` interface |
+| **Tier 2: Raw CSI Wi-Fi Camera** *(Built-in Plugin)* | ESP32-S3 (~\$8 USB/UDP) or Intel AX200 / AX210 (PicoScenes) | 52–256 subcarrier amplitude + phase for fine gesture, breathing, and spatial imaging | **Built-in** (`--esp32-udp 5566` / `--esp32-serial`) |
 
 If your adapter is RSSI-only (such as an Intel Wireless-AC 8265 or stock unrooted Android phone) or no Wi-Fi card is present (e.g., wired Ethernet desktop), Sniff Sniff clearly reports the exact verdict and upgrade guidance instead of failing silently.
 
@@ -69,9 +69,11 @@ Requires **Python 3.12+** only—zero `pip install`, zero virtualenvs, zero exte
 ./sniff find-phone         # Scan local /24 subnet on port 5555 & mDNS to connect ADB phone
 ./sniff scan               # Scan nearby 2.4/5 GHz Wi-Fi routers without connecting
 sudo ./sniff monitor -c 7  # Passive 10 Hz 802.11 Radiotap beacon sniffer (auto-restores Wi-Fi)
-./sniff cli --mode auto    # Lightweight terminal ANSI sparkline dashboard
+./sniff cli --mode auto    # Color-coded terminal dashboard + live event ticker
 ./sniff replay logs/rssi_*.csv --web  # Replay recorded traces in the web UI
-./sniff test               # Run the full automated unit & API test suite
+./sniff install-service --desktop --systemd  # Add Linux app launcher / background service
+./sniff build-pyz          # Build standalone portable dist/sniff-sniff.pyz bundle
+./sniff test               # Run the full automated unit & API test suite (56 tests)
 ```
 
 ### Out-of-the-Box Reliability Safeguards
@@ -124,21 +126,24 @@ sniff-sniff/
 ├── CHANGELOG.md                   # Semantic version release history
 ├── docs/
 │   ├── architecture.md            # Deep engineering guide, DSP math, REST/SSE reference
+│   ├── esp32_csi.md               # ESP32-S3 52-subcarrier CSI UDP/Serial setup guide
 │   └── troubleshooting.md         # Wireless ADB, UFW firewall, Android HAL & tuning guide
 ├── src/sniff_sniff/
 │   ├── config.py                  # Typed AppConfig & DetectorProfile presets
 │   ├── versioning.py              # App version, API version, live Git commit hash & date
+│   ├── logging_utils.py           # Wall-clock ANSI/JSONL logs, MOTION level & ring buffer
+│   ├── installer.py               # Linux .desktop/systemd installer & portable .pyz builder
 │   ├── doctor.py                  # Hardware, ADB, LAN IP, and UFW readiness diagnostics
 │   ├── network_info.py            # NIC specs, SensingVerdict, stickers, LAN ARP discovery
 │   ├── alerts.py                  # Debounced desktop & local webhook motion notifier
 │   ├── runtime.py                 # Sensor orchestration, live hot-attach, SSE pub/sub
-│   ├── cli.py                     # Subcommands: run, cli, doctor, find-phone, scan, monitor, replay
+│   ├── cli.py                     # Subcommands: run, cli, doctor, find-phone, scan, monitor, install-service, build-pyz
 │   ├── dsp/                       # detector.py (AdaptiveMotionDetector) & fusion.py
-│   ├── sensors/                   # base, laptop, android_adb, adb_discover, ap_watcher,
-│   │                              # scanner, monitor_beacon (Radiotap), replay
+│   ├── sensors/                   # base, laptop (auto-failover), android_adb, adb_discover,
+│   │                              # ap_watcher, scanner, monitor_beacon, esp32_csi, replay
 │   ├── storage/                   # Rotating CSV SessionLogger & path-safe session loader
-│   └── web/                       # ThreadingHTTPServer, docs_renderer.py, static UI + vendor/
-└── tests/                         # 42+ zero-dependency unit & live HTTP/SSE tests
+│   └── web/                       # ThreadingHTTPServer, docs_renderer.py, favicon.svg & static UI
+└── tests/                         # 56 zero-dependency unit & live HTTP/SSE tests
 ```
 
 ---
@@ -175,12 +180,11 @@ Each receiver class loads a tuned `DetectorProfile` automatically (adjustable li
 
 ## 7. Dashboard Capabilities
 
-* **Chipset Compatibility Banner:** Clearly reports whether your Wi-Fi card is `CSI & RSSI Ready`, `RSSI Ready · No Raw CSI`, or `No Wi-Fi Sensing Card` with one-click hardware inspection.
-* **Dark & Light Theme Switcher:** Persisted in `localStorage` across `/` and `/docs`, with theme-aware `<canvas>` waveforms and PNG exports.
-* **Instant View Modes (`All` / `Laptop Only` / `Phone Only`):** Filter waveform, RF Link Map, heatmap strip, and cards live without restarting.
-* **Hardware Stickers & Live Modals:** Hover-safe tooltip badges on Laptop & Phone cards plus 5 Bootstrap Modals (**NIC Details**, **Phone Access + Offline QR + Live Hot-Attach**, **Deep Sensor Telemetry**, **Drop Experiment Marker**, and **Saved Session Replay**).
-* **Live RF Link Map & Unconnected Multi-AP Watchlist:** Pulsing `Router ── Receiver` topology with editable room labels, plus one-click watching of up to 8 neighboring unconnected routers.
-* **Live Build Footer & Offline `/docs` Hub:** Displays version, API version, Git commit hash, and commit date on every page with cache-busted static assets.
+* **2D Room Activity Grid ("Wi-Fi Camera" Canvas):** Interactive draggable room map of Router, Laptop, Phone, ESP32-S3, and Watched AP nodes with real-time glowing Fresnel-zone ellipses saved in `localStorage` (toggleable with the compact Link List view).
+* **Chipset Compatibility Banner & Custom App Icon:** Clearly reports `CSI & RSSI Ready`, `RSSI Ready · No Raw CSI`, or `No Wi-Fi Sensing Card`, paired with a custom Wi-Fi radar-lens browser tab & `.desktop` SVG icon.
+* **Dark & Light Theme Switcher:** Persisted in `localStorage` across `/` and `/docs`, with theme-aware `<canvas>` waveforms, room floorplan, and PNG exports.
+* **Hardware Stickers & 6 Live Modals:** Hover-safe tooltip badges plus **NIC Details**, **Phone Access + Offline QR + Live Hot-Attach**, **Deep Sensor Telemetry**, **Drop Experiment Marker**, **Saved Session Replay**, and **Live System Logs** (`/api/logs`).
+* **Rich Structured CLI Logs & Rotating Files:** Millisecond wall-clock timestamps, `NO_COLOR`-aware ANSI badges (`--log-level`, `-v`, `-q`, `--log-json`, `--log-http`), and 5 MB rotating logs in `logs/`.
 
 ---
 
@@ -215,17 +219,15 @@ Each receiver class loads a tuned `DetectorProfile` automatically (adjustable li
 | `/api/watchlist` | `GET` / `POST` | Inspect or toggle watched unconnected neighboring APs (`add`, `remove`, `clear`) |
 | `/api/config` | `POST` | Live-tune `delta_enter` and `std_enter` motion thresholds |
 | `/api/marker` | `POST` | Drop a named vertical bookmark onto the live chart and event timeline |
+| `/api/logs` | `GET` | Live bounded application log ring buffer (`?level=ALL\|INFO\|MOTION\|WARNING\|ERROR`) |
 | `/api/sessions` | `GET` | List, plot, or download recorded CSV traces |
 
 ---
 
-## 10. Roadmap Toward Full CSI Wi-Fi Camera Imaging
+## 10. ESP32-S3 CSI Upgrade & Portable Packaging
 
-Because every receiver implements `BaseSensor`, Sniff Sniff is structured to grow cleanly from everyday RSSI motion vision into true subcarrier CSI imaging:
-
-1. **ESP32-S3 CSI Bridge (Serial / UDP):** Plug in one or two ~\$8 ESP32-S3 boards running Espressif's native `esp_wifi_set_csi` firmware to stream 52+ OFDM subcarriers at `50–100 Hz`.
-2. **Intel AX200 / AX210 PicoScenes Adapter:** Stream full 2×2 MIMO CSI matrices directly on Linux laptops with upgraded M.2 Wi-Fi cards.
-3. **2D Multi-Node Floorplan Heatmap:** Combine 3+ Wi-Fi receivers (Laptop + Phones + ESP32 nodes) into an interactive room activity grid.
+* **ESP32-S3 52-Subcarrier CSI Plugin (Built-in):** Stream live OFDM subcarriers from an ~\$8 ESP32-S3 over UDP (`./sniff run --esp32-udp 5566`) or USB serial (`./sniff run --esp32-serial /dev/ttyUSB0`)—automatically elevating the Chipset Verdict to `CSI & RSSI Ready (ESP32-S3)`. See [ESP32-S3 CSI Guide](docs/esp32_csi.md).
+* **Single-File Portable Zipapp & Background Service:** Run `./sniff build-pyz` to build one portable `dist/sniff-sniff.pyz` (`python3 sniff-sniff.pyz`), or `./sniff install-service --desktop --systemd` for a Linux app launcher and auto-start user service.
 
 ---
 
@@ -241,5 +243,6 @@ Because every receiver implements `BaseSensor`, Sniff Sniff is structured to gro
 ## 12. Further Reading
 
 * [Architecture & Full REST/SSE API Reference](docs/architecture.md)
+* [ESP32-S3 Subcarrier CSI Plugin Guide](docs/esp32_csi.md)
 * [Troubleshooting (Wireless ADB, UFW Firewall, Sensitivity Tuning)](docs/troubleshooting.md)
 * [Release Changelog](CHANGELOG.md)

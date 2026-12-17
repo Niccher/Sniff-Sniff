@@ -4,6 +4,20 @@ All notable changes to **Sniff Sniff** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-17
+
+### Added
+- **2D Room Activity Grid ("Wi-Fi Camera" View):** Interactive draggable floorplan canvas showing Router, Laptop, Phone, ESP32-S3, and Watched AP nodes with real-time glowing Fresnel-zone ellipses, persisted in `localStorage` with a 2D Grid / Link List toggle and layout reset.
+- **Rich Structured Logging & Live System Logs Modal:** Wall-clock millisecond timestamps, `NO_COLOR`-compliant ANSI terminal badges (`DEBUG`, `INFO`, `MOTION!`, `WARN`, `ERROR`), `--log-level` / `-v` / `-q` / `--log-json` / `--log-http` / `--no-color` / `--force-color` flags, 5 MB rotating log files, in-memory ring buffer (`GET /api/logs`), and a live-filtering **Logs** modal in the Web UI.
+- **Custom SVG Browser Tab & App Icon:** Crisp Wi-Fi radar-lens `favicon.svg` served at `/favicon.svg` and `/favicon.ico`, linked in `/` and `/docs`, and embedded in the Linux `.desktop` launcher.
+- **ESP32-S3 CSI Sensor Plugin (`esp32_csi.py` & `docs/esp32_csi.md`):** Zero-dependency UDP (`--esp32-udp 5566`) and Linux `termios` serial (`--esp32-serial /dev/ttyUSB0`) reader supporting Espressif `CSI_DATA` CSV and compact JSON frames, elevating the Chipset Verdict banner to `CSI & RSSI Ready (ESP32-S3)` when attached.
+- **Wi-Fi Interface Auto-Failover:** `LaptopWifiSensor` automatically discovers and fails over to an active secondary wireless adapter (e.g., USB dongle `wlan1`) if the active NIC drops mid-session.
+- **Linux Service Installer & Single-File Portable `.pyz` Builder (`installer.py`):** `./sniff install-service` / `uninstall-service` for rootless `.desktop` and user `systemd` setup, plus `./sniff build-pyz` to bundle the entire app, vendored Bootstrap 5 assets, and docs into one standalone `dist/sniff-sniff.pyz` zipapp.
+- **Enriched Terminal CLI (`./sniff cli`):** Wall-clock timestamps, visual RF disturbance intensity meter, and a live 4-line scrolling event ticker.
+
+### Fixed
+- **Markdown Table Escaped-Pipe Rendering Glitch (`/docs?page=quickstart`):** Fixed `_split_table_row()` in `docs_renderer.py` to split only on unescaped `|` characters (`(?<!\\)\|`), unescape `\|` → `|`, and pad short rows so endpoints like `/api/network?sweep=0|1` render cleanly without spilling into extra columns.
+
 ## [0.3.1] - 2026-12-17
 
 ### Added
