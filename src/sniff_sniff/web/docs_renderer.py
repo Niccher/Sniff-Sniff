@@ -167,6 +167,7 @@ DOC_CATALOG: tuple[DocPage, ...] = (
     DocPage("changelog", "Changelog", "bi-clock-history", "CHANGELOG.md", "Project & Governance"),
     DocPage("contributing", "Contributing", "bi-people", "CONTRIBUTING.md", "Project & Governance"),
     DocPage("security", "Security Policy", "bi-shield-lock", "SECURITY.md", "Project & Governance"),
+    DocPage("code-of-conduct", "Code of Conduct", "bi-heart", "CODE_OF_CONDUCT.md", "Project & Governance"),
     DocPage("license", "MIT License", "bi-file-earmark-text", "LICENSE", "Project & Governance"),
 )
 

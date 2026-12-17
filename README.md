@@ -160,14 +160,22 @@ cd "Sniff Sniff"
 ./sniff run --lan --open   # Launch dashboard on LAN and open your browser
 ```
 
-### Option B — Single-File Portable `.pyz` Zipapp or Linux Background Service
+### Option B — Downloadable Release Bundle (`v0.5.0`) or Linux Background Service
+
+Download the pre-packaged release from **GitHub → Releases (`v0.5.0`)**, or build all downloadable bundles locally with `./sniff build-release`:
+
+| Downloadable File (`dist/`) | Approx. Size | Best For | How to Run |
+|---|---|---|---|
+| `sniff-sniff-v0.5.0.pyz` | ~370 KB | Linux, macOS, Windows (Python 3.12+) | `python3 sniff-sniff-v0.5.0.pyz run --lan --open` |
+| `sniff-sniff-v0.5.0-portable.tar.gz` | ~380 KB | Linux & macOS | Extract → `./run-sniff-sniff.sh` |
+| `sniff-sniff-v0.5.0-portable.zip` | ~390 KB | Windows & macOS | Unzip → double-click `run-sniff-sniff.bat` |
+| `SHA256SUMS.txt` | <1 KB | Integrity verification | `sha256sum -c SHA256SUMS.txt` |
 
 ```bash
-# Build one standalone ~320 KB zipapp (includes Bootstrap 5 UI, icons, OpenAPI & docs)
-./sniff build-pyz
-python3 dist/sniff-sniff.pyz run --lan --open
+# Build all downloadable v0.5.0 artifacts locally into dist/
+./sniff build-release
 
-# Optional: install a Linux desktop app launcher and/or rootless user systemd service
+# Or install a rootless Linux desktop launcher and auto-start user systemd service
 ./sniff install-service --desktop --systemd --dry-run
 ./sniff install-service --desktop --systemd
 ```
@@ -183,8 +191,11 @@ python3 dist/sniff-sniff.pyz run --lan --open
 sudo ./sniff monitor -c 7  # Passive 10 Hz 802.11 Radiotap beacon sniffer (auto-restores Wi-Fi)
 ./sniff cli --mode auto    # Color-coded terminal sparklines + live event ticker
 ./sniff replay logs/rssi_*.csv --web  # Replay saved CSV traces in the web UI
+./sniff build-release      # Build downloadable .pyz, .tar.gz, .zip & SHA256SUMS.txt
 ./sniff test               # Run the automated unit, API & docs link-integrity test suite
 ```
+
+> **Clean Shutdown Summary:** Pressing `Ctrl+C` in either `./sniff run` or `./sniff cli` prints a full session summary showing total runtime, motion triggers, active time, receivers monitored, ADB/LAN/Wi-Fi instances discovered, and saved CSV/log file paths.
 
 ---
 
@@ -236,6 +247,7 @@ We love fellow coders and RF enthusiasts jumping in! Whether you want to add a n
 |---|---|
 | [LICENSE](LICENSE) | **MIT License** — free to use, modify, and share. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Local development setup, coding standards, tests, and PR guidelines. |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community standards and responsible RF experimentation pledge. |
 | [SECURITY.md](SECURITY.md) | Loopback/LAN trust boundary, supported versions (`0.5.x`), and vulnerability reporting. |
 | [CHANGELOG.md](CHANGELOG.md) | Semantic version release history. |
 | [pyproject.toml](pyproject.toml) | PEP 621 package metadata, zero runtime dependencies, `ruff` & `mypy --strict` config. |
