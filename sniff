@@ -8,7 +8,9 @@ Examples:
   ./sniff phone           Start standalone Phone-only web dashboard over ADB (0.0.0.0:8765)
   ./sniff hybrid          Start dual Laptop + Phone web dashboard (0.0.0.0:8765)
   ./sniff doctor          Check Wi-Fi hardware, ADB devices, LAN IP, and firewall rules
+  ./sniff find-phone      Scan your LAN /24 subnet for TCP ADB phones and auto-connect
   ./sniff scan            Scan nearby Wi-Fi APs
+  ./sniff monitor -c 7    (sudo) Passive 10 Hz 802.11 Radiotap beacon sniffer on channel 7
   ./sniff cli             Run terminal-only sparkline monitor
   ./sniff replay <csv>    Replay a saved CSV session
   ./sniff test            Run the full unit & API test suite

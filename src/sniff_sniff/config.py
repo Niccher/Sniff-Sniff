@@ -81,6 +81,20 @@ ANDROID_ADB_PROFILE = DetectorProfile(
     stale_after_s=6.0,
 )
 
+WATCHLIST_PROFILE = DetectorProfile(
+    baseline_window=15,
+    jitter_window=4,
+    warmup_samples=3,
+    delta_enter=3.0,
+    delta_exit=1.8,
+    std_enter=1.5,
+    std_exit=0.9,
+    exit_cooldown_s=4.0,
+    settle_std=0.6,
+    settle_seconds=16.0,
+    stale_after_s=20.0,
+)
+
 
 @dataclass
 class AppConfig:
@@ -90,6 +104,8 @@ class AppConfig:
     interface: str | None = None
     adb_targets: list[str] = field(default_factory=list)
     adb_all: bool = False
+    adb_discover: bool = True
+    adb_ports: tuple[int, ...] = (5555,)
     interval_s: float = 0.30
     host: str | None = None
     port: int = 8765

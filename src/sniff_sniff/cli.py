@@ -15,6 +15,7 @@ from sniff_sniff.config import AppConfig, RunMode
 from sniff_sniff.doctor import format_doctor_report, run_doctor
 from sniff_sniff.dsp.fusion import RoomSnapshot
 from sniff_sniff.runtime import MonitoringRuntime
+from sniff_sniff.sensors.adb_discover import discover_lan_adb_devices, parse_port_list
 from sniff_sniff.sensors.android_adb import discover_online_adb_targets
 from sniff_sniff.sensors.scanner import AccessPoint, scan_android_aps, scan_laptop_aps
 from sniff_sniff.web.server import serve_dashboard
@@ -186,6 +187,16 @@ def _add_common_sensor_args(parser: argparse.ArgumentParser) -> None:
         help="ADB serial or ip:port (repeatable for multiple phones)",
     )
     parser.add_argument("--adb-all", action="store_true", help="Attach all online ADB devices")
+    parser.add_argument(
+        "--no-adb-discover",
+        action="store_true",
+        help="Disable automatic LAN /24 TCP:5555 ADB discovery when no phone is connected",
+    )
+    parser.add_argument(
+        "--adb-ports",
+        default="5555",
+        help="Comma-separated TCP ports probed during LAN ADB discovery (default: 5555)",
+    )
     parser.add_argument("--interval", type=float, default=0.30, help="Sample interval in seconds (default: 0.30)")
     parser.add_argument("--delta-thresh", type=float, default=None, help="Override Δ threshold (dB)")
     parser.add_argument("--std-thresh", type=float, default=None, help="Override jitter σ threshold (dB)")
@@ -209,6 +220,8 @@ def _config_from_args(args: argparse.Namespace) -> AppConfig:
         interface=args.interface,
         adb_targets=list(args.adb_target),
         adb_all=bool(args.adb_all),
+        adb_discover=not bool(getattr(args, "no_adb_discover", False)),
+        adb_ports=parse_port_list(str(getattr(args, "adb_ports", "5555"))),
         interval_s=args.interval,
         host=getattr(args, "host", None),
         port=getattr(args, "port", 8765),
@@ -273,6 +286,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--adb-target", default=None, help="ADB serial or ip:port")
     p_scan.add_argument("--limit", type=int, default=25, help="Max AP rows to print (default: 25)")
 
+    # find-phone (LAN ADB discovery helper)
+    p_fp = sub.add_parser("find-phone", help="Scan the local /24 subnet for TCP ADB phones and connect")
+    p_fp.add_argument("--interface", default=None, help="Preferred network interface")
+    p_fp.add_argument("--ports", default="5555", help="Comma-separated ADB TCP ports (default: 5555)")
+
     # replay
     p_rep = sub.add_parser("replay", help="Replay a recorded CSV log through the DSP detector (CLI or Web)")
     p_rep.add_argument("csv_file", type=Path, help="Path to a recorded CSV file")
@@ -314,6 +332,27 @@ def main(argv: Sequence[str] | None = None) -> int:
                     return 1
             print(_format_ap_table(aps[: args.limit]))
             return 0
+
+        if args.command == "find-phone":
+            ports = parse_port_list(args.ports)
+            res = discover_lan_adb_devices(
+                interface=args.interface,
+                ports=ports,
+                active_probe=True,
+                skip_if_already_online=False,
+            )
+            if res.probed_subnet:
+                print(f"Scanned {res.probed_subnet} on port(s) {', '.join(str(p) for p in ports)}")
+            if res.newly_connected:
+                print(f"Newly connected: {', '.join(res.newly_connected)}")
+            if res.online_devices:
+                print(f"Online ADB device(s) ({len(res.online_devices)}):")
+                for serial, model in res.online_devices:
+                    label = f" [{model.replace('_', ' ')}]" if model else ""
+                    print(f"  - {serial}{label}")
+                return 0
+            print("No ADB devices found on USB or LAN.")
+            return 1
 
         if args.command == "replay":
             if not args.csv_file.is_file():
