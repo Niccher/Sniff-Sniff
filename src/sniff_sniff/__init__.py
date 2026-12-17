@@ -2,5 +2,7 @@
 
 from __future__ import annotations
 
-__all__ = ["__version__"]
-__version__ = "0.1.0"
+from sniff_sniff.versioning import API_VERSION, APP_VERSION
+
+__all__ = ["API_VERSION", "__version__"]
+__version__ = APP_VERSION
