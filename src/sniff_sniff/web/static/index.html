@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sniff Sniff — Wi-Fi RSSI Motion &amp; Network Monitor</title>
-  <link rel="stylesheet" href="/vendor/bootstrap/bootstrap.min.css" />
-  <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css" />
-  <link rel="stylesheet" href="/styles.css" />
+  <title>Sniff Sniff v{{APP_VERSION}} — Wi-Fi RSSI Motion &amp; Network Monitor</title>
+  <link rel="stylesheet" href="/vendor/bootstrap/bootstrap.min.css?v={{ASSET_VERSION}}" />
+  <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css?v={{ASSET_VERSION}}" />
+  <link rel="stylesheet" href="/styles.css?v={{ASSET_VERSION}}" />
 </head>
-<body>
+<body class="d-flex flex-column min-vh-100">
   <!-- Single-Page Sticky Navigation Bar -->
   <nav class="navbar navbar-expand-lg border-bottom border-secondary-subtle sticky-top sniff-navbar">
     <div class="container-fluid px-3 px-lg-4">
@@ -19,6 +19,7 @@
           <span>Sniff Sniff</span>
         </span>
         <span class="badge rounded-pill text-bg-info text-uppercase" id="modeBadge">CONNECTING</span>
+        <span class="badge rounded-pill text-bg-dark border border-secondary-subtle d-none d-sm-inline" id="navVersionBadge">v{{APP_VERSION}}</span>
       </div>
 
       <div class="d-flex flex-wrap align-items-center gap-2 mt-2 mt-lg-0">
@@ -48,6 +49,11 @@
           <i class="bi bi-motherboard me-1"></i>NIC Details
         </button>
 
+        <a class="btn btn-sm btn-outline-secondary" href="/docs" target="_blank" rel="noopener noreferrer"
+           data-bs-toggle="tooltip" data-bs-title="Open full offline documentation hub">
+          <i class="bi bi-book me-1"></i>Docs
+        </a>
+
         <button class="btn btn-sm btn-outline-secondary" type="button" id="btnHelpPopover"
                 data-bs-toggle="popover" data-bs-placement="bottom" data-bs-trigger="focus"
                 data-bs-title="How Wi-Fi RSSI Sensing Works"
@@ -59,7 +65,7 @@
   </nav>
 
   <!-- Main Single-Page Container -->
-  <main class="container-fluid px-3 px-lg-4 py-3 sniff-container">
+  <main class="container-fluid px-3 px-lg-4 py-3 sniff-container flex-grow-1">
 
     <!-- 1. Room Activity Banner + Session KPI Summary -->
     <section class="card sniff-banner state-offline mb-3" id="roomBanner">
@@ -124,7 +130,7 @@
       </div>
     </section>
 
-    <!-- 2. Live Waveform Chart + 5-Min Activity Heatmap Strip -->
+    <!-- 2. Live Waveform Chart + Activity Heatmap Strip -->
     <section class="card sniff-card mb-3">
       <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
         <div>
@@ -177,7 +183,7 @@
       </div>
     </section>
 
-    <!-- 3. Sensor Cards with Hardware Stickers (Laptop Wi-Fi Card + Phone) -->
+    <!-- 3. Sensor Cards with Hardware Stickers (In-Place Updated) -->
     <section class="row g-3 mb-3" id="sensorGrid"></section>
 
     <!-- 4. Sensitivity Controls + Live Event Timeline -->
@@ -229,7 +235,7 @@
               <div class="small text-truncate">
                 <i class="bi bi-phone text-warning me-1"></i>
                 <span class="text-secondary">Phone URL:</span>
-                <code id="lanUrlInline">http://127.0.0.1:8765</code>
+                <code id="lanUrlInline">Detecting LAN URL…</code>
               </div>
               <button class="btn btn-sm btn-outline-info flex-shrink-0" id="btnCopyLanInline" type="button"
                       data-bs-toggle="tooltip" data-bs-title="Copy LAN URL to open on your phone">
@@ -262,7 +268,7 @@
       <div class="col-12 col-xl-5">
         <div class="card sniff-card h-100">
           <div class="card-header d-flex justify-content-between align-items-center">
-            <h6 class="mb-0"><i class="bi bi-pci-card-network text-info me-2"></i>Laptop Network Card</h6>
+            <h6 class="mb-0"><i class="bi bi-pci-card-network text-info me-2"></i>Local Network Card</h6>
             <div class="d-flex gap-2">
               <button class="btn btn-sm btn-outline-secondary" id="btnRefreshNic" type="button"
                       data-bs-toggle="tooltip" data-bs-title="Re-query local NIC link and retry stats">
@@ -392,6 +398,25 @@
     </section>
   </main>
 
+  <!-- Persistent Build & Git Revision Footer -->
+  <footer class="border-top border-secondary-subtle py-3 mt-auto sniff-footer">
+    <div class="container-fluid px-3 px-lg-4 sniff-container d-flex flex-wrap justify-content-between align-items-center gap-2 small text-secondary">
+      <div>
+        <strong class="text-light">Sniff Sniff</strong>
+        <span class="badge text-bg-dark border border-secondary-subtle ms-1" id="footerVersion">v{{APP_VERSION}}</span>
+        <span class="badge text-bg-dark border border-secondary-subtle ms-1" id="footerApiVersion">API v{{API_VERSION}}</span>
+      </div>
+      <div class="font-monospace" id="footerCommit">
+        <i class="bi bi-git me-1 text-info"></i>Commit <strong id="footerCommitHash">{{COMMIT_HASH}}</strong> · <span id="footerCommitDate">{{COMMIT_DATE}}</span>
+      </div>
+      <div class="d-flex gap-3">
+        <a href="/docs" target="_blank" rel="noopener noreferrer" class="link-secondary text-decoration-none">Docs</a>
+        <a href="/docs?page=architecture" target="_blank" rel="noopener noreferrer" class="link-secondary text-decoration-none">API</a>
+        <a href="/docs?page=changelog" target="_blank" rel="noopener noreferrer" class="link-secondary text-decoration-none">Changelog</a>
+      </div>
+    </div>
+  </footer>
+
   <!-- ==================== MODALS FOR ADDITIONAL DATA ==================== -->
 
   <!-- Modal 1: Full Network Card & Hardware Readiness Details -->
@@ -414,7 +439,7 @@
           <div class="alert alert-secondary small mb-0">
             <div class="fw-semibold mb-1"><i class="bi bi-shield-lock me-1"></i>LAN Firewall Hint (UFW)</div>
             <div class="d-flex justify-content-between align-items-center gap-2">
-              <code id="ufwHintCode">sudo ufw allow from 192.168.100.0/24 to any port 8765 proto tcp</code>
+              <code id="ufwHintCode">sudo ufw allow from &lt;YOUR_SUBNET&gt; to any port &lt;PORT&gt; proto tcp</code>
               <button class="btn btn-sm btn-outline-light flex-shrink-0" id="btnCopyUfw" type="button">
                 <i class="bi bi-clipboard"></i>
               </button>
@@ -440,7 +465,7 @@
             Open this address in Chrome or Safari on your phone (connected to the same home Wi-Fi):
           </p>
           <div class="input-group mb-3">
-            <input type="text" class="form-control font-monospace" id="phoneUrlInput" readonly value="http://127.0.0.1:8765" />
+            <input type="text" class="form-control font-monospace" id="phoneUrlInput" readonly value="Detecting LAN URL…" />
             <button class="btn btn-info" type="button" id="btnCopyPhoneUrl">
               <i class="bi bi-clipboard me-1"></i>Copy
             </button>
@@ -450,7 +475,7 @@
             <li class="list-group-item bg-transparent text-secondary">Checking ADB devices…</li>
           </ul>
           <div class="alert alert-info small mb-0">
-            <strong>Tip:</strong> Run with <code>--mode phone</code> to monitor your Android device standalone, or <code>--mode hybrid</code> for simultaneous Laptop + Phone sensing.
+            <strong>Tip:</strong> Run <code>./sniff phone</code> to monitor your Android device standalone, or <code>./sniff hybrid</code> for simultaneous Laptop + Phone sensing.
           </div>
         </div>
       </div>
@@ -529,7 +554,7 @@
     </div>
   </div>
 
-  <script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
-  <script src="/app.js"></script>
+  <script src="/vendor/bootstrap/bootstrap.bundle.min.js?v={{ASSET_VERSION}}"></script>
+  <script src="/app.js?v={{ASSET_VERSION}}"></script>
 </body>
 </html>

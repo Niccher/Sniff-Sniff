@@ -226,6 +226,24 @@ canvas {
   margin-right: 5px;
 }
 
+.sniff-footer {
+  background-color: rgba(11, 17, 32, 0.9);
+}
+
+.doc-pre {
+  background-color: #070c18;
+  color: #e2e8f0;
+  font-size: 0.85rem;
+  overflow-x: auto;
+}
+
+.doc-inline-code {
+  background-color: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.3rem;
+}
+
 @media (max-width: 576px) {
   .canvas-wrap {
     height: 225px;

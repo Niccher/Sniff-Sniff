@@ -4,9 +4,11 @@
   /**
    * Sniff Sniff — Single-Page Bootstrap 5 Live Dashboard Controller
    *
-   * Connects to `/api/events` (SSE) for real-time RSSI & marker updates and uses
-   * REST endpoints for thresholds, recalibration, LAN device inventory, nearby AP
-   * scans, and saved CSV replay inside Bootstrap Modals.
+   * Key invariants:
+   *  - Zero `innerHTML` usage (pure `createElement` + `textContent` for XSS hygiene).
+   *  - Sensor cards are patched in place on live 0.3s SSE ticks so hovered Bootstrap
+   *    tooltips are never orphaned; any dynamic container rebuild explicitly disposes
+   *    active Tooltip instances first.
    */
 
   const PALETTE = ["#38bdf8", "#f59e0b", "#a78bfa", "#34d399", "#fb7185"];
@@ -20,9 +22,10 @@
     sensorOrder: [],
     sensorStickers: {},
     latestSensors: [],
+    latestById: {},
+    sensorCardSignature: "",
+    sensorCardRefs: new Map(),
     networkCard: null,
-    phones: {},
-    adbDevices: [],
     paused: false,
     soundEnabled: false,
     audioCtx: null,
@@ -31,10 +34,10 @@
     lanUrl: window.location.origin,
   };
 
-  // DOM references
   const el = {
     connDot: document.getElementById("connDot"),
     modeBadge: document.getElementById("modeBadge"),
+    navVersionBadge: document.getElementById("navVersionBadge"),
     viewFilterGroup: document.getElementById("viewFilterGroup"),
     roomBanner: document.getElementById("roomBanner"),
     roomStateText: document.getElementById("roomStateText"),
@@ -74,6 +77,10 @@
     btnScanAps: document.getElementById("btnScanAps"),
     sessionsBody: document.getElementById("sessionsBody"),
     btnRefreshSessions: document.getElementById("btnRefreshSessions"),
+    footerVersion: document.getElementById("footerVersion"),
+    footerApiVersion: document.getElementById("footerApiVersion"),
+    footerCommitHash: document.getElementById("footerCommitHash"),
+    footerCommitDate: document.getElementById("footerCommitDate"),
     // Modals
     nicModalStickers: document.getElementById("nicModalStickers"),
     nicModalTableBody: document.getElementById("nicModalTableBody"),
@@ -97,6 +104,20 @@
 
   let toastInstance = null;
 
+  /** Build a Bootstrap Icons `<i>` element safely without `innerHTML`. */
+  function createIcon(iconName, extraClass = "") {
+    const i = document.createElement("i");
+    i.className = extraClass ? `bi ${iconName} ${extraClass}` : `bi ${iconName}`;
+    return i;
+  }
+
+  /** Replace a button's icon + text label cleanly without `innerHTML`. */
+  function setButtonLabel(btn, iconName, text) {
+    btn.textContent = "";
+    btn.append(createIcon(iconName, "me-1"), document.createTextNode(text));
+  }
+
+  /** Show a brief Bootstrap toast message in the bottom-right corner. */
   function showToast(msg) {
     el.appToastBody.textContent = msg;
     if (!toastInstance && window.bootstrap) {
@@ -105,11 +126,25 @@
     if (toastInstance) toastInstance.show();
   }
 
+  /** Dispose every Bootstrap Tooltip inside `root` BEFORE replacing its children. */
+  function disposeTooltips(root) {
+    if (!window.bootstrap || !root) return;
+    root.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((node) => {
+      const inst = window.bootstrap.Tooltip.getInstance(node);
+      if (inst) inst.dispose();
+    });
+  }
+
+  /** Initialize Bootstrap tooltips (hover-only so clicks never pin them) and popovers. */
   function initTooltips(root = document) {
-    if (!window.bootstrap) return;
+    if (!window.bootstrap || !root) return;
     root.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((node) => {
       if (!window.bootstrap.Tooltip.getInstance(node)) {
-        new window.bootstrap.Tooltip(node, { trigger: "hover focus" });
+        const inst = new window.bootstrap.Tooltip(node, {
+          trigger: "hover",
+          boundary: "window",
+        });
+        node.addEventListener("click", () => inst.hide());
       }
     });
     root.querySelectorAll('[data-bs-toggle="popover"]').forEach((node) => {
@@ -117,6 +152,16 @@
         new window.bootstrap.Popover(node);
       }
     });
+  }
+
+  function createEmptyTableRow(colspan, message) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = colspan;
+    td.className = "text-center text-secondary py-3";
+    td.textContent = message;
+    tr.appendChild(td);
+    return tr;
   }
 
   function sensorColor(sensorId) {
@@ -186,10 +231,7 @@
     badge.className = `badge rounded-pill text-bg-${variant} sticker-badge`;
     badge.setAttribute("data-bs-toggle", "tooltip");
     badge.setAttribute("data-bs-title", sticker.tooltip || sticker.text);
-
-    const icon = document.createElement("i");
-    icon.className = `bi ${sticker.icon || "bi-tag"} me-1`;
-    badge.append(icon, document.createTextNode(sticker.text));
+    badge.append(createIcon(sticker.icon || "bi-tag", "me-1"), document.createTextNode(sticker.text));
     return badge;
   }
 
@@ -198,6 +240,15 @@
     if (st === "STILL") return "badge text-bg-success";
     if (st === "CALIBRATING") return "badge text-bg-warning";
     return "badge text-bg-secondary";
+  }
+
+  function renderBuildMeta(build) {
+    if (!build) return;
+    if (el.navVersionBadge) el.navVersionBadge.textContent = `v${build.version}`;
+    if (el.footerVersion) el.footerVersion.textContent = `v${build.version}`;
+    if (el.footerApiVersion) el.footerApiVersion.textContent = `API v${build.api_version}`;
+    if (el.footerCommitHash) el.footerCommitHash.textContent = build.commit_hash;
+    if (el.footerCommitDate) el.footerCommitDate.textContent = build.commit_date;
   }
 
   function renderKpis(kpis) {
@@ -272,8 +323,11 @@
     }
   }
 
-  function openSensorDetailModal(sensor) {
+  function openSensorDetailModal(sensorId) {
+    const sensor = state.latestById[sensorId];
+    if (!sensor) return;
     el.sensorDetailModalLabel.textContent = `${sensor.label} — Deep Telemetry`;
+    disposeTooltips(el.sensorDetailBody);
     el.sensorDetailBody.textContent = "";
 
     const stickers = state.sensorStickers[sensor.sensor_id] || [];
@@ -308,10 +362,7 @@
       ["Average Signal Floor", formatVal(sensor.avg_rssi, " dBm")],
       ["SSID / BSSID", `${sensor.ssid || "--"} (${sensor.bssid || "--"})`],
       ["Frequency", sensor.freq_mhz ? `${sensor.freq_mhz} MHz` : "--"],
-      [
-        "Link Bitrate (TX / RX)",
-        `${sensor.tx_mbps ?? "--"} / ${sensor.rx_mbps ?? "--"} Mbps`,
-      ],
+      ["Link Bitrate (TX / RX)", `${sensor.tx_mbps ?? "--"} / ${sensor.rx_mbps ?? "--"} Mbps`],
       ["Samples Seen", String(sensor.samples_seen)],
       ["Motion Triggers", String(sensor.motion_count)],
       ["Auto-Recalibrations", String(sensor.recalibrated_count)],
@@ -329,147 +380,187 @@
     }
     table.appendChild(tbody);
     el.sensorDetailBody.appendChild(table);
+    initTooltips(el.sensorDetailBody);
 
     if (window.bootstrap) {
       window.bootstrap.Modal.getOrCreateInstance(document.getElementById("sensorDetailModal")).show();
     }
   }
 
+  function buildSensorCardElement(sensor, colClass) {
+    const col = document.createElement("div");
+    col.className = colClass;
+
+    const card = document.createElement("div");
+    card.className = "card sensor-card h-100";
+
+    const body = document.createElement("div");
+    body.className = "card-body";
+
+    const head = document.createElement("div");
+    head.className = "d-flex justify-content-between align-items-center gap-2 mb-2";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "d-flex align-items-center gap-2 fw-bold";
+    const isPhone = sensor.kind === "android_adb" || sensor.sensor_id.includes("phone");
+    const icon = createIcon(isPhone ? "bi-phone" : "bi-laptop", isPhone ? "fs-5 text-warning" : "fs-5 text-info");
+    const titleText = document.createElement("span");
+    titleText.textContent = sensor.label;
+    titleWrap.append(icon, titleText);
+
+    const rightWrap = document.createElement("div");
+    rightWrap.className = "d-flex align-items-center gap-2";
+    const badge = document.createElement("span");
+    badge.className = stateBadgeClass(sensor.state);
+    badge.textContent = sensor.state;
+
+    const detailBtn = document.createElement("button");
+    detailBtn.type = "button";
+    detailBtn.className = "btn btn-sm btn-outline-secondary py-0 px-2";
+    detailBtn.setAttribute("data-bs-toggle", "tooltip");
+    detailBtn.setAttribute("data-bs-title", "Open deep telemetry modal");
+    detailBtn.appendChild(createIcon("bi-arrows-fullscreen"));
+    detailBtn.addEventListener("click", () => openSensorDetailModal(sensor.sensor_id));
+
+    rightWrap.append(badge, detailBtn);
+    head.append(titleWrap, rightWrap);
+    body.appendChild(head);
+
+    const stickers = state.sensorStickers[sensor.sensor_id] || [];
+    if (stickers.length > 0) {
+      const stickerRow = document.createElement("div");
+      stickerRow.className = "d-flex flex-wrap gap-1 mb-3";
+      for (const st of stickers) {
+        stickerRow.appendChild(createStickerBadge(st));
+      }
+      body.appendChild(stickerRow);
+    }
+
+    const mRow = document.createElement("div");
+    mRow.className = "row g-2 mb-2";
+    const metricEls = {};
+    for (const [key, label] of [
+      ["rssi", "RSSI"],
+      ["baseline", "Baseline"],
+      ["delta", "Delta Δ"],
+      ["std", "Jitter σ"],
+    ]) {
+      const mc = document.createElement("div");
+      mc.className = "col-6 col-sm-3";
+      const box = document.createElement("div");
+      box.className = "metric-box";
+      const lb = document.createElement("span");
+      lb.className = "label";
+      lb.textContent = label;
+      const vl = document.createElement("span");
+      vl.className = "val font-monospace";
+      vl.textContent = "--";
+      box.append(lb, vl);
+      mc.appendChild(box);
+      mRow.appendChild(mc);
+      metricEls[key] = vl;
+    }
+    body.appendChild(mRow);
+
+    const foot = document.createElement("div");
+    foot.className = "small text-secondary";
+    body.appendChild(foot);
+
+    const errBox = document.createElement("div");
+    errBox.className = "alert alert-danger py-1 px-2 small mt-2 mb-0 d-none";
+    body.appendChild(errBox);
+
+    card.appendChild(body);
+    col.appendChild(card);
+
+    return { col, card, titleText, badge, metricEls, foot, errBox };
+  }
+
+  function patchSensorCard(ref, s) {
+    ref.card.classList.toggle("is-motion", s.state === "MOTION");
+    ref.titleText.textContent = s.label;
+    ref.badge.className = stateBadgeClass(s.state);
+    ref.badge.textContent = s.state;
+    ref.metricEls.rssi.textContent = formatVal(s.rssi, " dB");
+    ref.metricEls.baseline.textContent = formatVal(s.baseline, " dB");
+    ref.metricEls.delta.textContent = formatVal(s.delta, " dB");
+    ref.metricEls.std.textContent = formatVal(s.std, " dB");
+
+    const parts = [];
+    if (s.ssid) parts.push(`SSID: ${s.ssid}`);
+    if (s.tx_mbps || s.rx_mbps) parts.push(`Link: ${s.tx_mbps ?? "--"}/${s.rx_mbps ?? "--"} Mbps`);
+    parts.push(`Samples: ${s.samples_seen}`);
+    parts.push(`Triggers: ${s.motion_count}`);
+    if (s.recalibrated_count > 0) parts.push(`Auto-settle: ${s.recalibrated_count}`);
+    ref.foot.textContent = parts.join(" · ");
+
+    if (s.error) {
+      ref.errBox.textContent = s.error;
+      ref.errBox.classList.remove("d-none");
+    } else {
+      ref.errBox.classList.add("d-none");
+    }
+  }
+
+  /**
+   * Render or patch sensor cards in place.
+   * Only rebuilds the DOM when the visible sensor set or stickers change, preventing
+   * Bootstrap tooltips from being destroyed and orphaned during live 0.3s SSE updates.
+   */
   function renderSensors(sensors) {
     state.latestSensors = sensors || [];
+    state.latestById = {};
+    for (const s of state.latestSensors) state.latestById[s.sensor_id] = s;
+
     const visible = state.latestSensors.filter(matchesFilter);
+    const sig =
+      visible
+        .map((s) => `${s.sensor_id}:${(state.sensorStickers[s.sensor_id] || []).length}`)
+        .join("|") + `::${state.viewFilter}`;
 
-    // Update chart legend
-    el.chartLegend.textContent = "";
+    if (sig !== state.sensorCardSignature) {
+      state.sensorCardSignature = sig;
+      state.sensorCardRefs.clear();
+
+      el.chartLegend.textContent = "";
+      for (const s of visible) {
+        const item = document.createElement("span");
+        item.className = "small d-inline-flex align-items-center";
+        const sw = document.createElement("span");
+        sw.className = "legend-swatch";
+        sw.style.backgroundColor = sensorColor(s.sensor_id);
+        item.append(sw, document.createTextNode(s.label));
+        el.chartLegend.appendChild(item);
+      }
+
+      disposeTooltips(el.sensorGrid);
+      el.sensorGrid.textContent = "";
+
+      if (visible.length === 0) {
+        const col = document.createElement("div");
+        col.className = "col-12";
+        const alert = document.createElement("div");
+        alert.className = "alert alert-secondary small mb-0";
+        alert.textContent = `No active ${state.viewFilter} sensor in this session. Switch view filter to "All" or connect a device.`;
+        col.appendChild(alert);
+        el.sensorGrid.appendChild(col);
+        return;
+      }
+
+      const colClass = visible.length === 1 ? "col-12" : "col-12 col-lg-6";
+      for (const s of visible) {
+        const ref = buildSensorCardElement(s, colClass);
+        state.sensorCardRefs.set(s.sensor_id, ref);
+        el.sensorGrid.appendChild(ref.col);
+      }
+      initTooltips(el.sensorGrid);
+    }
+
+    // Fast in-place patch of live metrics without touching tooltips
     for (const s of visible) {
-      const item = document.createElement("span");
-      item.className = "small d-inline-flex align-items-center";
-      const sw = document.createElement("span");
-      sw.className = "legend-swatch";
-      sw.style.backgroundColor = sensorColor(s.sensor_id);
-      item.append(sw, document.createTextNode(s.label));
-      el.chartLegend.appendChild(item);
+      const ref = state.sensorCardRefs.get(s.sensor_id);
+      if (ref) patchSensorCard(ref, s);
     }
-
-    el.sensorGrid.textContent = "";
-    if (visible.length === 0) {
-      const col = document.createElement("div");
-      col.className = "col-12";
-      const alert = document.createElement("div");
-      alert.className = "alert alert-secondary small mb-0";
-      alert.textContent = `No active ${state.viewFilter} sensor in this session. Switch view filter to "All" or connect a device.`;
-      col.appendChild(alert);
-      el.sensorGrid.appendChild(col);
-      return;
-    }
-
-    const colClass = visible.length === 1 ? "col-12" : "col-12 col-lg-6";
-    for (const s of visible) {
-      const col = document.createElement("div");
-      col.className = colClass;
-
-      const card = document.createElement("div");
-      card.className = `card sensor-card h-100${s.state === "MOTION" ? " is-motion" : ""}`;
-
-      const body = document.createElement("div");
-      body.className = "card-body";
-
-      // Header row
-      const head = document.createElement("div");
-      head.className = "d-flex justify-content-between align-items-center gap-2 mb-2";
-      const titleWrap = document.createElement("div");
-      titleWrap.className = "d-flex align-items-center gap-2 fw-bold";
-      const icon = document.createElement("i");
-      icon.className =
-        s.kind === "android_adb" || s.sensor_id.includes("phone")
-          ? "bi bi-phone fs-5 text-warning"
-          : "bi bi-laptop fs-5 text-info";
-      const titleText = document.createElement("span");
-      titleText.textContent = s.label;
-      titleWrap.append(icon, titleText);
-
-      const rightWrap = document.createElement("div");
-      rightWrap.className = "d-flex align-items-center gap-2";
-      const badge = document.createElement("span");
-      badge.className = stateBadgeClass(s.state);
-      badge.textContent = s.state;
-
-      const detailBtn = document.createElement("button");
-      detailBtn.type = "button";
-      detailBtn.className = "btn btn-sm btn-outline-secondary py-0 px-2";
-      detailBtn.setAttribute("data-bs-toggle", "tooltip");
-      detailBtn.setAttribute("data-bs-title", "Open deep telemetry modal");
-      detailBtn.innerHTML = '<i class="bi bi-arrows-fullscreen"></i>';
-      detailBtn.addEventListener("click", () => openSensorDetailModal(s));
-
-      rightWrap.append(badge, detailBtn);
-      head.append(titleWrap, rightWrap);
-      body.appendChild(head);
-
-      // Hardware Stickers Row
-      const stickers = state.sensorStickers[s.sensor_id] || [];
-      if (stickers.length > 0) {
-        const stickerRow = document.createElement("div");
-        stickerRow.className = "d-flex flex-wrap gap-1 mb-3";
-        for (const st of stickers) {
-          stickerRow.appendChild(createStickerBadge(st));
-        }
-        body.appendChild(stickerRow);
-      }
-
-      // Live Metrics Row
-      const mRow = document.createElement("div");
-      mRow.className = "row g-2 mb-2";
-      const cells = [
-        ["RSSI", formatVal(s.rssi, " dB")],
-        ["Baseline", formatVal(s.baseline, " dB")],
-        ["Delta Δ", formatVal(s.delta, " dB")],
-        ["Jitter σ", formatVal(s.std, " dB")],
-      ];
-      for (const [k, v] of cells) {
-        const mc = document.createElement("div");
-        mc.className = "col-6 col-sm-3";
-        const box = document.createElement("div");
-        box.className = "metric-box";
-        const lb = document.createElement("span");
-        lb.className = "label";
-        lb.textContent = k;
-        const vl = document.createElement("span");
-        vl.className = "val font-monospace";
-        vl.textContent = v;
-        box.append(lb, vl);
-        mc.appendChild(box);
-        mRow.appendChild(mc);
-      }
-      body.appendChild(mRow);
-
-      // Link telemetry footer
-      const foot = document.createElement("div");
-      foot.className = "small text-secondary d-flex flex-wrap gap-3";
-      const parts = [];
-      if (s.ssid) parts.push(`SSID: ${s.ssid}`);
-      if (s.tx_mbps || s.rx_mbps) {
-        parts.push(`Link: ${s.tx_mbps ?? "--"}/${s.rx_mbps ?? "--"} Mbps`);
-      }
-      parts.push(`Samples: ${s.samples_seen}`);
-      parts.push(`Triggers: ${s.motion_count}`);
-      if (s.recalibrated_count > 0) parts.push(`Auto-settle: ${s.recalibrated_count}`);
-      foot.textContent = parts.join(" · ");
-      body.appendChild(foot);
-
-      if (s.error) {
-        const errBox = document.createElement("div");
-        errBox.className = "alert alert-danger py-1 px-2 small mt-2 mb-0";
-        errBox.textContent = s.error;
-        body.appendChild(errBox);
-      }
-
-      card.appendChild(body);
-      col.appendChild(card);
-      el.sensorGrid.appendChild(col);
-    }
-
-    initTooltips(el.sensorGrid);
   }
 
   function renderEvents() {
@@ -493,10 +584,9 @@
 
     for (const ev of state.events.slice(-50).reverse()) {
       const li = document.createElement("li");
-      li.className = "list-group-item bg-transparent border-secondary-subtle py-2 px-2 small d-flex align-items-start gap-2";
+      li.className =
+        "list-group-item bg-transparent border-secondary-subtle py-2 px-2 small d-flex align-items-start gap-2";
       const [ic, color] = iconMap[ev.kind] || ["bi-dot", "text-secondary"];
-      const iEl = document.createElement("i");
-      iEl.className = `bi ${ic} ${color} mt-1`;
       const body = document.createElement("div");
       const tm = document.createElement("span");
       tm.className = "text-secondary font-monospace me-2";
@@ -504,7 +594,7 @@
       const txt = document.createElement("span");
       txt.textContent = ev.message;
       body.append(tm, txt);
-      li.append(iEl, body);
+      li.append(createIcon(ic, `${color} mt-1`), body);
       el.eventList.appendChild(li);
     }
   }
@@ -527,7 +617,8 @@
     const plotW = Math.max(10, W - pad.left - pad.right);
     const plotH = Math.max(10, H - pad.top - pad.bottom);
 
-    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#070c18";
+    ctx.fillRect(0, 0, W, H);
 
     let yMin = Infinity;
     let yMax = -Infinity;
@@ -560,7 +651,6 @@
       points.length <= 1 ? pad.left + plotW : pad.left + (i / (points.length - 1)) * plotW;
     const toY = (v) => pad.top + ((yMax - v) / Math.max(1, yMax - yMin)) * plotH;
 
-    // Horizontal gridlines
     ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
     ctx.fillStyle = "#94a3b8";
     ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
@@ -581,7 +671,6 @@
       return;
     }
 
-    // Motion highlight bands
     const colW = points.length > 1 ? plotW / (points.length - 1) : 6;
     ctx.fillStyle = "rgba(239, 68, 68, 0.16)";
     for (let i = 0; i < points.length; i++) {
@@ -590,7 +679,6 @@
       }
     }
 
-    // User experiment markers (vertical dashed violet pins)
     const firstElapsed = points[0].elapsed_s;
     const lastElapsed = points[points.length - 1].elapsed_s;
     if (
@@ -617,7 +705,6 @@
       }
     }
 
-    // Draw dashed baselines & solid RSSI waveforms
     for (const sid of seriesIds) {
       const color = sensorColor(sid);
 
@@ -683,6 +770,8 @@
     if (!card) return;
     state.networkCard = card;
 
+    disposeTooltips(el.nicStickersInline);
+    disposeTooltips(el.nicModalStickers);
     el.nicStickersInline.textContent = "";
     el.nicModalStickers.textContent = "";
     for (const st of card.stickers || []) {
@@ -710,7 +799,6 @@
       el.nicSummaryBody.appendChild(tr);
     }
 
-    // Populate Full NIC Modal table
     const fullRows = [
       ["Chipset", card.chipset || "--"],
       ["PCI ID", card.pci_id || "--"],
@@ -757,8 +845,9 @@
     el.lanDevicesBody.textContent = "";
 
     if (list.length === 0) {
-      el.lanDevicesBody.innerHTML =
-        '<tr><td colspan="5" class="text-center text-secondary py-3">No LAN hosts in neighbor table yet. Click Scan Subnet.</td></tr>';
+      el.lanDevicesBody.appendChild(
+        createEmptyTableRow(5, "No LAN hosts in neighbor table yet. Click Scan Subnet.")
+      );
       return;
     }
 
@@ -781,8 +870,7 @@
         ? "bi-phone"
         : "bi-pc-display";
       roleBadge.className = `badge text-bg-${roleVariant}`;
-      roleBadge.innerHTML = `<i class="bi ${roleIcon} me-1"></i>`;
-      roleBadge.appendChild(document.createTextNode(d.role));
+      roleBadge.append(createIcon(roleIcon, "me-1"), document.createTextNode(d.role));
       roleTd.appendChild(roleBadge);
 
       const ipTd = document.createElement("td");
@@ -838,10 +926,13 @@
   function renderNearbyAps(aps) {
     const list = aps || [];
     el.apCount.textContent = String(list.length);
+    disposeTooltips(el.nearbyApsBody);
     el.nearbyApsBody.textContent = "";
+
     if (list.length === 0) {
-      el.nearbyApsBody.innerHTML =
-        '<tr><td colspan="5" class="text-center text-secondary py-3">No APs returned. Click Scan Nearby APs to run a fresh scan.</td></tr>';
+      el.nearbyApsBody.appendChild(
+        createEmptyTableRow(5, "No APs returned. Click Scan Nearby APs to run a fresh scan.")
+      );
       return;
     }
 
@@ -866,7 +957,8 @@
       bar.className = "progress mt-1";
       bar.style.height = "4px";
       const fill = document.createElement("div");
-      fill.className = pct > 60 ? "progress-bar bg-success" : pct > 35 ? "progress-bar bg-warning" : "progress-bar bg-danger";
+      fill.className =
+        pct > 60 ? "progress-bar bg-success" : pct > 35 ? "progress-bar bg-warning" : "progress-bar bg-danger";
       fill.style.width = `${pct}%`;
       bar.appendChild(fill);
       sigTd.appendChild(bar);
@@ -921,11 +1013,11 @@
       const res = await fetch("/api/sessions");
       const data = await res.json();
       const sessions = data.sessions || [];
+      disposeTooltips(el.sessionsBody);
       el.sessionsBody.textContent = "";
 
       if (sessions.length === 0) {
-        el.sessionsBody.innerHTML =
-          '<tr><td colspan="3" class="text-center text-secondary py-3">No CSV logs saved yet.</td></tr>';
+        el.sessionsBody.appendChild(createEmptyTableRow(3, "No CSV logs saved yet."));
         return;
       }
 
@@ -953,7 +1045,7 @@
         const inspectBtn = document.createElement("button");
         inspectBtn.type = "button";
         inspectBtn.className = "btn btn-sm btn-outline-info me-1";
-        inspectBtn.innerHTML = '<i class="bi bi-graph-up"></i>';
+        inspectBtn.appendChild(createIcon("bi-graph-up"));
         inspectBtn.setAttribute("data-bs-toggle", "tooltip");
         inspectBtn.setAttribute("data-bs-title", "Open recorded waveform in modal");
         inspectBtn.addEventListener("click", () => openReplayModal(s.filename));
@@ -962,7 +1054,7 @@
         dlLink.className = "btn btn-sm btn-outline-secondary";
         dlLink.href = `/api/sessions/${encodeURIComponent(s.filename)}/download`;
         dlLink.download = s.filename;
-        dlLink.innerHTML = '<i class="bi bi-download"></i>';
+        dlLink.appendChild(createIcon("bi-download"));
         dlLink.setAttribute("data-bs-toggle", "tooltip");
         dlLink.setAttribute("data-bs-title", "Download raw CSV");
 
@@ -1050,6 +1142,7 @@
     state.sensorStickers = status.sensor_stickers || {};
     state.markers = status.markers || [];
     state.events = (status.events || []).slice(-120);
+    if (status.build) renderBuildMeta(status.build);
 
     const lanUrl = status.lan_ip
       ? `http://${status.lan_ip}:${status.port}`
@@ -1166,17 +1259,21 @@
 
   el.btnPause.addEventListener("click", () => {
     state.paused = !state.paused;
-    el.btnPause.innerHTML = state.paused
-      ? '<i class="bi bi-play-fill me-1"></i>Resume'
-      : '<i class="bi bi-pause-fill me-1"></i>Pause';
+    setButtonLabel(
+      el.btnPause,
+      state.paused ? "bi-play-fill" : "bi-pause-fill",
+      state.paused ? "Resume" : "Pause"
+    );
   });
 
   el.btnSound.addEventListener("click", () => {
     state.soundEnabled = !state.soundEnabled;
     el.btnSound.className = state.soundEnabled ? "btn btn-sm btn-danger" : "btn btn-sm btn-outline-secondary";
-    el.btnSound.innerHTML = state.soundEnabled
-      ? '<i class="bi bi-volume-up-fill me-1"></i>Alert: ON'
-      : '<i class="bi bi-volume-mute me-1"></i>Alert: OFF';
+    setButtonLabel(
+      el.btnSound,
+      state.soundEnabled ? "bi-volume-up-fill" : "bi-volume-mute",
+      state.soundEnabled ? "Alert: ON" : "Alert: OFF"
+    );
     if (state.soundEnabled) playAlertBeep();
   });
 
