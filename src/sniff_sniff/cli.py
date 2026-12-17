@@ -310,6 +310,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 1
             cfg = AppConfig(
                 mode="laptop",
+                interval_s=max(0.03, 0.30 / max(0.1, args.speed)),
                 enable_logging=False,
                 delta_enter=args.delta_thresh,
                 std_enter=args.std_thresh,
