@@ -68,13 +68,24 @@ A paragraph with **bold**, *italic*, `inline_code`, and [Arch](docs/architecture
     def test_load_all_allowlisted_docs_and_fallback_unknown_slug(self) -> None:
         slugs = {p.slug for p in DOC_CATALOG}
         self.assertIn("esp32", slugs)
+        self.assertIn("license", slugs)
+        self.assertIn("code-of-conduct", slugs)
+        self.assertGreaterEqual(len(DOC_CATALOG), 31)
         for page in DOC_CATALOG:
             loaded = load_doc_page(page.slug)
             self.assertEqual(loaded["slug"], page.slug)
             self.assertGreater(len(loaded["html"]), 50)
+            self.assertNotIn("was not found", loaded["html"], f"Missing doc for slug {page.slug}")
             # Ensure README quickstart table doesn't leak raw backslash-pipes
             if page.slug == "quickstart":
                 self.assertNotIn("sweep=0\\", loaded["html"])
+                self.assertIn('href="/docs?page=hub"', loaded["html"])
+                self.assertIn('href="/docs?page=contributing"', loaded["html"])
+                self.assertIn('href="/docs?page=license"', loaded["html"])
+                self.assertIsNotNone(loaded["next_page"])
+            if page.slug == "hub":
+                self.assertIn('href="/docs?page=adr-0001"', loaded["html"])
+                self.assertIn('href="/api/openapi.yaml"', loaded["html"])
 
         fallback = load_doc_page("../../etc/passwd")
         self.assertEqual(fallback["slug"], "quickstart")

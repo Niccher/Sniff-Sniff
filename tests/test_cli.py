@@ -75,6 +75,10 @@ class TestCliAndLauncher(unittest.TestCase):
         self.assertEqual(args_pyz.command, "build-pyz")
         self.assertEqual(args_pyz.output, Path("/tmp/test.pyz"))
 
+        args_rel = parser.parse_args(["build-release", "--output-dir", "/tmp/rel"])
+        self.assertEqual(args_rel.command, "build-release")
+        self.assertEqual(args_rel.output_dir, Path("/tmp/rel"))
+
     def test_root_launcher_shortcut_expansion(self) -> None:
         launcher = _load_root_launcher()
         self.assertEqual(launcher.expand_shortcuts([]), ["run", "--mode", "auto", "--lan"])

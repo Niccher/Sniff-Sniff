@@ -14,12 +14,13 @@ from sniff_sniff.installer import (
     DESKTOP_FILENAME,
     SERVICE_NAME,
     build_portable_pyz,
+    build_release_artifacts,
     generate_desktop_entry,
     generate_systemd_unit,
     install_service,
     uninstall_service,
 )
-from sniff_sniff.versioning import REPO_ROOT
+from sniff_sniff.versioning import APP_VERSION, REPO_ROOT
 
 
 class TestInstallerAndZipapp(unittest.TestCase):
@@ -82,6 +83,39 @@ class TestInstallerAndZipapp(unittest.TestCase):
                 self.assertIn("sniff_sniff/web/bundled_docs/docs/README.md", names)
                 self.assertIn("sniff_sniff/web/bundled_docs/docs/sensors/esp32-csi.md", names)
                 self.assertIn("sniff_sniff/web/bundled_docs/docs/api/openapi.yaml", names)
+                self.assertIn("sniff_sniff/web/bundled_docs/LICENSE", names)
+                self.assertIn("sniff_sniff/web/bundled_docs/CODE_OF_CONDUCT.md", names)
+
+    def test_build_release_artifacts_and_sha256sums(self) -> None:
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "dist"
+            res = build_release_artifacts(output_dir=out_dir, repo_root=REPO_ROOT)
+            tag = f"v{APP_VERSION}"
+            self.assertEqual(res["tag"], tag)
+            self.assertEqual(len(res["artifacts"]), 3)
+
+            pyz = out_dir / f"sniff-sniff-{tag}.pyz"
+            tgz = out_dir / f"sniff-sniff-{tag}-portable.tar.gz"
+            zpf = out_dir / f"sniff-sniff-{tag}-portable.zip"
+            sums = out_dir / "SHA256SUMS.txt"
+            for p in (pyz, tgz, zpf, sums):
+                self.assertTrue(p.is_file(), f"Missing release artifact {p}")
+
+            with tarfile.open(tgz, "r:gz") as tf:
+                t_names = tf.getnames()
+                self.assertIn(f"sniff-sniff-{tag}/run-sniff-sniff.sh", t_names)
+                self.assertIn(f"sniff-sniff-{tag}/LICENSE", t_names)
+
+            with zipfile.ZipFile(zpf, "r") as zf:
+                z_names = zf.namelist()
+                self.assertIn(f"sniff-sniff-{tag}/run-sniff-sniff.bat", z_names)
+                self.assertIn(f"sniff-sniff-{tag}/README.md", z_names)
+
+            sums_lines = [ln for ln in sums.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual(len(sums_lines), 3)
+            self.assertIn(pyz.name, sums_lines[0])
 
 
 if __name__ == "__main__":

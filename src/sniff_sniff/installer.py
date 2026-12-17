@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipapp
+import zipfile
 from pathlib import Path
 from typing import Any
 
-from sniff_sniff.versioning import REPO_ROOT
+from sniff_sniff.versioning import APP_VERSION, REPO_ROOT
 
 SERVICE_NAME = "sniff-sniff.service"
 DESKTOP_FILENAME = "sniff-sniff.desktop"
@@ -195,7 +198,14 @@ def build_portable_pyz(
         # Bundle real Markdown docs + OpenAPI spec preserving relative paths for `.pyz`
         bundled_docs = dst_pkg / "web" / "bundled_docs"
         bundled_docs.mkdir(parents=True, exist_ok=True)
-        for top_file in ("README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"):
+        for top_file in (
+            "README.md",
+            "CHANGELOG.md",
+            "CONTRIBUTING.md",
+            "SECURITY.md",
+            "CODE_OF_CONDUCT.md",
+            "LICENSE",
+        ):
             src_doc = repo_root / top_file
             if src_doc.is_file():
                 shutil.copy2(src_doc, bundled_docs / top_file)
@@ -222,3 +232,88 @@ def build_portable_pyz(
         )
 
     return target
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def build_release_artifacts(
+    *,
+    output_dir: Path | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Any]:
+    """Build versioned downloadable release bundles (.pyz, .tar.gz, .zip) and SHA256SUMS.txt."""
+    out_dir = output_dir or (repo_root / "dist")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tag = f"v{APP_VERSION}"
+    base = f"sniff-sniff-{tag}"
+
+    pyz_path = build_portable_pyz(output_path=out_dir / f"{base}.pyz", repo_root=repo_root)
+    tar_path = out_dir / f"{base}-portable.tar.gz"
+    zip_path = out_dir / f"{base}-portable.zip"
+    sums_path = out_dir / "SHA256SUMS.txt"
+
+    run_sh = (
+        "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
+        'DIR="$(cd "$(dirname "$0")" && pwd)"\n'
+        f'exec python3 "$DIR/{pyz_path.name}" "${{@:-run}}" --lan --open\n'
+    )
+    run_bat = (
+        "@echo off\r\n"
+        f'python "%~dp0{pyz_path.name}" run --lan --open %*\r\n'
+        "pause\r\n"
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        bundle_dir = Path(tmp) / base
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(pyz_path, bundle_dir / pyz_path.name)
+
+        sh_file = bundle_dir / "run-sniff-sniff.sh"
+        sh_file.write_text(run_sh, encoding="utf-8")
+        sh_file.chmod(0o755)
+
+        bat_file = bundle_dir / "run-sniff-sniff.bat"
+        bat_file.write_text(run_bat, encoding="utf-8")
+
+        for extra in ("README.md", "LICENSE", "CHANGELOG.md"):
+            src = repo_root / extra
+            if src.is_file():
+                shutil.copy2(src, bundle_dir / extra)
+
+        # Build .tar.gz (Linux / macOS)
+        with tarfile.open(tar_path, "w:gz") as tf:
+            for item in sorted(bundle_dir.iterdir()):
+                if item.name == "run-sniff-sniff.bat":
+                    continue
+                tf.add(item, arcname=f"{base}/{item.name}")
+
+        # Build .zip (Windows / macOS / cross-platform)
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for item in sorted(bundle_dir.iterdir()):
+                zf.write(item, arcname=f"{base}/{item.name}")
+
+    artifacts = [pyz_path, tar_path, zip_path]
+    checksums: dict[str, str] = {}
+    sum_lines: list[str] = []
+    for art in artifacts:
+        h = _sha256_file(art)
+        checksums[art.name] = h
+        sum_lines.append(f"{h}  {art.name}")
+    sums_path.write_text("\n".join(sum_lines) + "\n", encoding="utf-8")
+
+    return {
+        "tag": tag,
+        "output_dir": str(out_dir),
+        "artifacts": [
+            {"name": art.name, "path": str(art), "size_bytes": art.stat().st_size, "sha256": checksums[art.name]}
+            for art in artifacts
+        ],
+        "checksums_file": str(sums_path),
+    }

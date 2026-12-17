@@ -21,6 +21,8 @@ from sniff_sniff.logging_utils import (
     JsonLinesFormatter,
     RingBufferLogHandler,
     configure_logging,
+    format_duration_human,
+    format_session_summary,
     get_logger,
     get_ring_buffer,
     log_motion,
@@ -135,6 +137,48 @@ class TestLoggingUtils(unittest.TestCase):
                     root_logger.removeHandler(h)
                     if h is not get_ring_buffer():
                         h.close()
+
+    def test_format_session_summary_plain_and_colored(self) -> None:
+        self.assertEqual(format_duration_human(12.3), "12.3s")
+        self.assertEqual(format_duration_human(125.0), "2m 05s")
+        self.assertEqual(format_duration_human(3665.0), "1h 01m 05s")
+
+        sample = {
+            "version": "0.5.0",
+            "commit_hash": "abc1234",
+            "mode": "hybrid",
+            "endpoint_label": "Web Dashboard :8765",
+            "started_at": "18:00:00",
+            "ended_at": "18:05:10",
+            "duration_s": 310.0,
+            "kpis": {"total_motion_events": 4, "active_time_pct": 12.5, "peak_delta_db": 6.2},
+            "markers_count": 2,
+            "sensors": [
+                {
+                    "label": "Laptop (wlp2s0)",
+                    "samples_seen": 1000,
+                    "motion_count": 4,
+                    "recalibrated_count": 1,
+                    "avg_rssi": -44.2,
+                }
+            ],
+            "adb_devices": [{"serial": "192.168.100.76:5555", "transport": "TCP", "model": "TECNO CM6"}],
+            "lan_hosts_count": 5,
+            "subnet_cidr": "192.168.100.0/24",
+            "nearby_aps_count": 9,
+            "watched_aps_count": 2,
+            "csv_log_path": "logs/rssi_test.csv",
+            "csv_log_bytes": 40960,
+            "app_log_path": "logs/sniff_app.log",
+        }
+        plain = format_session_summary(sample, use_color=False)
+        colored = format_session_summary(sample, use_color=True)
+        self.assertIn("5m 10s", plain)
+        self.assertIn("TECNO CM6", plain)
+        self.assertIn("5 host(s) on 192.168.100.0/24", plain)
+        self.assertIn("40 KB", plain)
+        self.assertNotIn(ANSI_RESET, plain)
+        self.assertIn(ANSI_RESET, colored)
 
 
 if __name__ == "__main__":

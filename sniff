@@ -15,6 +15,7 @@ Examples:
   ./sniff replay <csv>    Replay a saved CSV session
   ./sniff install-service Install Linux .desktop launcher and/or user systemd service
   ./sniff build-pyz       Build standalone single-file portable dist/sniff-sniff.pyz
+  ./sniff build-release   Build versioned downloadable .pyz, .tar.gz, .zip & SHA256SUMS.txt
   ./sniff test            Run the full unit & API test suite
 """
 

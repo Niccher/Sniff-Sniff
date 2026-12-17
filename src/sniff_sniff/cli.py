@@ -16,7 +16,12 @@ from sniff_sniff import __version__
 from sniff_sniff.config import AppConfig, RunMode
 from sniff_sniff.doctor import format_doctor_report, run_doctor
 from sniff_sniff.dsp.fusion import RoomSnapshot
-from sniff_sniff.installer import build_portable_pyz, install_service, uninstall_service
+from sniff_sniff.installer import (
+    build_portable_pyz,
+    build_release_artifacts,
+    install_service,
+    uninstall_service,
+)
 from sniff_sniff.logging_utils import configure_logging, format_session_summary, should_use_color
 from sniff_sniff.runtime import MonitoringRuntime
 from sniff_sniff.sensors.adb_discover import discover_lan_adb_devices, parse_port_list
@@ -397,6 +402,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_pyz = sub.add_parser("build-pyz", help="Build a standalone single-file portable dist/sniff-sniff.pyz zipapp")
     p_pyz.add_argument("-o", "--output", type=Path, default=None, help="Output .pyz file path")
 
+    # build-release (versioned downloadable release artifacts + SHA256SUMS.txt)
+    p_rel = sub.add_parser(
+        "build-release",
+        help="Build versioned downloadable release bundles (.pyz, .tar.gz, .zip) and SHA256SUMS.txt",
+    )
+    p_rel.add_argument("-o", "--output-dir", type=Path, default=None, help="Output directory (default: dist/)")
+
     # replay
     p_rep = sub.add_parser("replay", help="Replay a recorded CSV log through the DSP detector (CLI or Web)")
     p_rep.add_argument("csv_file", type=Path, help="Path to a recorded CSV file")
@@ -505,6 +517,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             size_kb = out_path.stat().st_size // 1024
             print(f"Built portable zipapp: {out_path} ({size_kb} KB)")
             print(f"Run anywhere with Python 3.12+: python3 {out_path}")
+            return 0
+
+        if args.command == "build-release":
+            res = build_release_artifacts(output_dir=args.output_dir)
+            print(f"Built Sniff Sniff {res['tag']} downloadable release artifacts in {res['output_dir']}:")
+            for art in res["artifacts"]:
+                size_kb = max(1, art["size_bytes"] // 1024)
+                print(f"  • {art['name']:<38} {size_kb:>4} KB  sha256:{art['sha256'][:16]}...")
+            print(f"  • SHA256SUMS.txt -> {res['checksums_file']}")
             return 0
 
         if args.command == "replay":
