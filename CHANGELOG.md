@@ -4,6 +4,18 @@ All notable changes to **Sniff Sniff** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-17
+
+### Added
+- **Honest Smart-Home Presence Labels & Occupancy Hold Timer:** Added stateful `presence_state` / `presence_label` tracking (`Occupied / Quiet` → `Clear / Likely Empty`) in `RoomFusionEngine` with configurable `--occupancy-hold` (default `120s`), live UI selector (`1m / 2m / 5m / 10m` via `POST /api/config`), and a **Plain / RF Tech** label toggle persisted in `localStorage`.
+- **Live Noise vs. Trigger Margin Gauge:** Added a live sensitivity margin meter comparing current `Max Δ` against `delta_enter` (`Quiet Margin` / `Near Trigger` / `Triggered`) so room thresholds can be tuned visually in seconds.
+- **Double-Click 2D Canvas Zone Renaming:** Double-click any node (Router, Laptop, Phone, ESP32-S3, Watched AP) on the 2D Room Grid to assign custom room zone names persisted in `localStorage` and shown in motion banners.
+- **Dual-Audience Engineering Documentation Portal, OpenAPI 3.0.3 & Material for MkDocs:** Reorganized `docs/` into `user/`, `architecture/`, `api/` (including `openapi.yaml` also served live at `GET /api/openapi.yaml`), `sensors/`, `engineering/`, `runbooks/`, and `adr/` (ADRs `0001–0004`), paired with `mkdocs.yml`, `.github/workflows/docs-verify.yml`, `CONTRIBUTING.md`, `SECURITY.md`, and a `Chege-Agent`-aligned `README.md` (250 lines).
+- **Automated Documentation Link & Nav Integrity Tests:** Added tests verifying zero broken relative Markdown links across `README.md` and `docs/**/*.md`, every `mkdocs.yml` nav entry, and every `DOC_CATALOG` page (including inside `dist/sniff-sniff.pyz`).
+
+### Fixed
+- **Watched Neighbor AP Corridor Anchor on 2D Room Grid:** Dashed Watched AP Fresnel ellipses now anchor to the **Laptop** receiver node (matching real RF physics) instead of the home Router.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added
