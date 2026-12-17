@@ -84,8 +84,74 @@ def parse_nmcli_scan_output(output: str, source: str = "laptop") -> list[AccessP
     return sorted(results, key=lambda ap: ap.rssi_dbm, reverse=True)
 
 
+def parse_netsh_scan_output(output: str, source: str = "laptop:windows") -> list[AccessPoint]:
+    """Parse Windows `netsh wlan show networks mode=bssid` output."""
+    results: list[AccessPoint] = []
+    cur_ssid = "(hidden)"
+    cur_sec = ""
+    cur_bssid = ""
+    cur_rssi = -100
+    cur_freq = 0
+
+    def _flush() -> None:
+        if cur_bssid:
+            results.append(
+                AccessPoint(
+                    source=source,
+                    bssid=cur_bssid,
+                    ssid=cur_ssid or "(hidden)",
+                    freq_mhz=cur_freq,
+                    rssi_dbm=cur_rssi,
+                    security=cur_sec,
+                )
+            )
+
+    for raw in output.splitlines():
+        line = raw.strip()
+        if re.match(r"^SSID\s+\d+\s*:", line):
+            _flush()
+            cur_bssid = ""
+            cur_ssid = line.split(":", 1)[1].strip() or "(hidden)"
+            cur_sec = ""
+        elif line.startswith("Authentication"):
+            cur_sec = line.split(":", 1)[1].strip()
+        elif re.match(r"^BSSID\s+\d+\s*:", line):
+            _flush()
+            cur_bssid = line.split(":", 1)[1].strip().lower()
+            cur_rssi = -100
+            cur_freq = 0
+        elif line.startswith("Signal") and "%" in line:
+            digits = re.sub(r"[^\d]", "", line.split(":", 1)[1])
+            if digits:
+                cur_rssi = int(round((int(digits) / 2.0) - 100.0))
+        elif line.startswith("Channel"):
+            digits = re.sub(r"[^\d]", "", line.split(":", 1)[1])
+            if digits:
+                ch = int(digits)
+                cur_freq = 2407 + ch * 5 if ch <= 13 else 5000 + ch * 5
+    _flush()
+    return sorted(results, key=lambda ap: ap.rssi_dbm, reverse=True)
+
+
 def scan_laptop_aps(interface: str | None = None, *, rescan: bool = True) -> list[AccessPoint]:
-    """Scan nearby Wi-Fi networks on Linux via `nmcli` (non-root friendly)."""
+    """Scan nearby Wi-Fi networks on Linux (`nmcli`) or Windows (`netsh`)."""
+    import sys
+
+    if sys.platform == "win32":
+        netsh = shutil.which("netsh")
+        if not netsh:
+            return []
+        try:
+            out = subprocess.check_output(
+                [netsh, "wlan", "show", "networks", "mode=bssid"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=10.0,
+            )
+            return parse_netsh_scan_output(out)
+        except Exception:
+            return []
+
     nmcli_bin = shutil.which("nmcli")
     if not nmcli_bin:
         return []

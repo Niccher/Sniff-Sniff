@@ -1,4 +1,4 @@
-"""Standalone Linux laptop Wi-Fi RSSI sensor (`iw` + `/proc/net/wireless`)."""
+"""Cross-platform laptop Wi-Fi RSSI sensor (Linux `iw`, Windows `netsh`, macOS CoreWLAN)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,31 @@ from sniff_sniff.sensors.base import BaseSensor, Sample
 GATEWAY_RE = re.compile(r"default via (\d+\.\d+\.\d+\.\d+)")
 IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 
+# Windows `netsh wlan show interfaces` patterns
+WIN_SSID_RE = re.compile(r"^\s*SSID\s*:\s*(.+)$", re.MULTILINE)
+WIN_BSSID_RE = re.compile(r"^\s*BSSID\s*:\s*([0-9a-fA-F:]{17})$", re.MULTILINE)
+WIN_SIGNAL_RE = re.compile(r"^\s*Signal\s*:\s*(\d+)%", re.MULTILINE)
+WIN_CHANNEL_RE = re.compile(r"^\s*Channel\s*:\s*(\d+)", re.MULTILINE)
+WIN_RX_RE = re.compile(r"^\s*Receive rate \(Mbps\)\s*:\s*(\d+(?:\.\d+)?)", re.MULTILINE)
+WIN_TX_RE = re.compile(r"^\s*Transmit rate \(Mbps\)\s*:\s*(\d+(?:\.\d+)?)", re.MULTILINE)
+
+# macOS `wdutil info` and `system_profiler SPAirPortDataType` patterns
+MAC_RSSI_RE = re.compile(r"(?:RSSI|Signal / Noise)\s*:\s*(-?\d+)\s*dBm")
+MAC_SSID_RE = re.compile(r"^\s*SSID\s*:\s*(.+)$", re.MULTILINE)
+MAC_BSSID_RE = re.compile(r"^\s*BSSID\s*:\s*([0-9a-fA-F:]{17})", re.MULTILINE)
+MAC_TX_RE = re.compile(r"(?:Tx Rate|Transmit Rate)\s*:\s*(\d+(?:\.\d+)?)")
+
+
+def _channel_to_freq_mhz(channel: int) -> int | None:
+    """Convert an IEEE 802.11 channel number to approximate center frequency in MHz."""
+    if 1 <= channel <= 13:
+        return 2407 + channel * 5
+    if channel == 14:
+        return 2484
+    if 36 <= channel <= 177:
+        return 5000 + channel * 5
+    return None
+
 
 def parse_proc_net_wireless(content: str, interface: str) -> float | None:
     """Parse `/proc/net/wireless` text for a given wireless interface's signal level in dBm."""
@@ -34,8 +59,49 @@ def parse_proc_net_wireless(content: str, interface: str) -> float | None:
     return None
 
 
+def parse_windows_netsh_interface(output: str, now: float) -> Sample | None:
+    """Parse `netsh wlan show interfaces` output into a Sample (Signal % -> dBm)."""
+    sig_m = WIN_SIGNAL_RE.search(output)
+    if not sig_m:
+        return None
+    pct = max(0, min(100, int(sig_m.group(1))))
+    rssi_dbm = round((pct / 2.0) - 100.0, 1)
+    ssid_m = WIN_SSID_RE.search(output)
+    bssid_m = WIN_BSSID_RE.search(output)
+    ch_m = WIN_CHANNEL_RE.search(output)
+    tx_m = WIN_TX_RE.search(output)
+    rx_m = WIN_RX_RE.search(output)
+    freq = _channel_to_freq_mhz(int(ch_m.group(1))) if ch_m else None
+    return Sample(
+        rssi=rssi_dbm,
+        timestamp=now,
+        bssid=bssid_m.group(1).lower() if bssid_m else "",
+        ssid=ssid_m.group(1).strip() if ssid_m else "",
+        freq_mhz=freq,
+        tx_mbps=float(tx_m.group(1)) if tx_m else None,
+        rx_mbps=float(rx_m.group(1)) if rx_m else None,
+    )
+
+
+def parse_macos_wifi_info(output: str, now: float) -> Sample | None:
+    """Parse macOS `wdutil info` or `system_profiler SPAirPortDataType` output into a Sample."""
+    rssi_m = MAC_RSSI_RE.search(output)
+    if not rssi_m:
+        return None
+    ssid_m = MAC_SSID_RE.search(output)
+    bssid_m = MAC_BSSID_RE.search(output)
+    tx_m = MAC_TX_RE.search(output)
+    return Sample(
+        rssi=float(rssi_m.group(1)),
+        timestamp=now,
+        bssid=bssid_m.group(1).lower() if bssid_m else "",
+        ssid=ssid_m.group(1).strip() if ssid_m else "",
+        tx_mbps=float(tx_m.group(1)) if tx_m else None,
+    )
+
+
 def detect_gateway_ip(interface: str) -> str | None:
-    """Find the IPv4 default gateway reachable via `interface`."""
+    """Find the IPv4 default gateway reachable via `interface` on Linux."""
     ip_bin = shutil.which("ip")
     if not ip_bin:
         return None
@@ -56,7 +122,7 @@ def detect_gateway_ip(interface: str) -> str | None:
 
 
 class LaptopWifiSensor(BaseSensor):
-    """Reads live Wi-Fi RSSI directly from a local Linux wireless interface."""
+    """Reads live Wi-Fi RSSI from the local Linux, Windows, or macOS wireless adapter."""
 
     def __init__(
         self,
@@ -68,21 +134,24 @@ class LaptopWifiSensor(BaseSensor):
         profile: DetectorProfile = LAPTOP_PROFILE,
         sensor_id: str = "laptop",
     ) -> None:
-        if not sys.platform.startswith("linux"):
-            raise RuntimeError(
-                "Standalone laptop Wi-Fi sensing requires Linux (`iw` or `/proc/net/wireless`)."
-            )
+        self._platform = sys.platform
+        if self._platform.startswith("linux"):
+            resolved_iface = interface
+            if not resolved_iface:
+                discovered = discover_wireless_interfaces()
+                if not discovered:
+                    raise RuntimeError(
+                        "No Linux wireless interface found. Specify --interface, use --mode phone, or run `doctor`."
+                    )
+                resolved_iface = discovered[0]
+            self.interface = validate_interface_name(resolved_iface)
+        elif self._platform == "win32":
+            self.interface = validate_interface_name(interface) if interface else "Wi-Fi"
+        elif self._platform == "darwin":
+            self.interface = validate_interface_name(interface) if interface else "en0"
+        else:
+            raise RuntimeError(f"Unsupported platform for local Wi-Fi sensing: {self._platform}")
 
-        resolved_iface = interface
-        if not resolved_iface:
-            discovered = discover_wireless_interfaces()
-            if not discovered:
-                raise RuntimeError(
-                    "No Linux wireless interface found. Specify --interface or run `sniff-sniff doctor`."
-                )
-            resolved_iface = discovered[0]
-
-        self.interface = validate_interface_name(resolved_iface)
         self.interval_s = max(0.1, interval_s)
         self.enable_ping = enable_ping
         self._iw_bin = shutil.which("iw")
@@ -102,7 +171,7 @@ class LaptopWifiSensor(BaseSensor):
         )
 
     def start(self) -> None:
-        if self.enable_ping:
+        if self.enable_ping and self._platform.startswith("linux"):
             gw = detect_gateway_ip(self.interface)
             ping_bin = shutil.which("ping")
             if gw and ping_bin:
@@ -127,8 +196,7 @@ class LaptopWifiSensor(BaseSensor):
                 except Exception:
                     pass
 
-    def _poll_once(self) -> Sample | None:
-        now = time.time()
+    def _poll_linux(self, now: float) -> Sample | None:
         if self._iw_bin:
             try:
                 out = subprocess.check_output(
@@ -162,7 +230,47 @@ class LaptopWifiSensor(BaseSensor):
                     return Sample(rssi=rssi, timestamp=now)
             except Exception:
                 pass
+        return None
 
+    def _poll_windows(self, now: float) -> Sample | None:
+        netsh = shutil.which("netsh")
+        if not netsh:
+            return None
+        try:
+            out = subprocess.check_output(
+                [netsh, "wlan", "show", "interfaces"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=2.0,
+            )
+            return parse_windows_netsh_interface(out, now)
+        except Exception:
+            return None
+
+    def _poll_macos(self, now: float) -> Sample | None:
+        for cmd in (["wdutil", "info"], ["system_profiler", "SPAirPortDataType"]):
+            exe = shutil.which(cmd[0])
+            if not exe:
+                continue
+            try:
+                out = subprocess.check_output(
+                    [exe, *cmd[1:]], stderr=subprocess.DEVNULL, text=True, timeout=3.0
+                )
+                sample = parse_macos_wifi_info(out, now)
+                if sample is not None:
+                    return sample
+            except Exception:
+                continue
+        return None
+
+    def _poll_once(self) -> Sample | None:
+        now = time.time()
+        if self._platform.startswith("linux"):
+            return self._poll_linux(now)
+        if self._platform == "win32":
+            return self._poll_windows(now)
+        if self._platform == "darwin":
+            return self._poll_macos(now)
         return None
 
     def _run(self) -> None:

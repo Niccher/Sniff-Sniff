@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from sniff_sniff.config import validate_interface_name
+from sniff_sniff.versioning import get_build_info
 
 IW_DEV_IFACE_RE = re.compile(r"^\s*Interface\s+(\S+)", re.MULTILINE)
 IW_LINK_SSID_RE = re.compile(r"SSID:\s*(.+)")
@@ -270,8 +271,9 @@ def run_doctor(preferred_interface: str | None = None) -> DoctorReport:
 
 def format_doctor_report(report: DoctorReport, port: int = 8765) -> str:
     """Render a clear, human-readable readiness report for the terminal."""
+    build = get_build_info()
     lines: list[str] = [
-        "Sniff Sniff — Hardware & Environment Doctor",
+        f"Sniff Sniff v{build.version} ({build.commit_hash}) — Hardware & Environment Doctor",
         "=" * 64,
         f"Platform:          {report.platform}",
         f"Python:            {report.python_version}",

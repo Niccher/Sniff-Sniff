@@ -36,6 +36,13 @@ PCI_DRIVER_RE = re.compile(r"Kernel driver in use:\s*(\S+)")
 IP_NEIGH_RE = re.compile(
     r"^(\d+\.\d+\.\d+\.\d+)(?:\s+dev\s+(\S+))?(?:\s+lladdr\s+([0-9a-fA-F:]{17}))?\s+([A-Z]+)"
 )
+DEFAULT_ROUTE_DEV_RE = re.compile(r"default\s+via\s+\d+\.\d+\.\d+\.\d+\s+dev\s+(\S+)")
+ARP_WIN_RE = re.compile(
+    r"^\s*(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F]{2}(?:-[0-9a-fA-F]{2}){5})\s+(\S+)"
+)
+ARP_MAC_RE = re.compile(
+    r"^\S+\s+\((\d+\.\d+\.\d+\.\d+)\)\s+at\s+([0-9a-fA-F:]{7,17})\s+on\s+(\S+)"
+)
 
 
 @dataclass(frozen=True)
@@ -451,15 +458,127 @@ def build_phone_stickers(info: PhoneHardwareInfo) -> list[HardwareSticker]:
     return stickers
 
 
+def detect_default_route_interface() -> str | None:
+    """Return the active default-route interface on Linux (supports wired Ethernet fallback)."""
+    ip_bin = shutil.which("ip")
+    if not ip_bin:
+        return None
+    try:
+        out = subprocess.check_output(
+            [ip_bin, "route", "show", "default"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=1.5,
+        )
+        match = DEFAULT_ROUTE_DEV_RE.search(out)
+        if match:
+            return validate_interface_name(match.group(1))
+    except Exception:
+        return None
+    return None
+
+
+def _normalize_mac(raw_mac: str) -> str:
+    """Normalize hyphenated or short-octet MAC strings into lowercase colon-separated hex."""
+    cleaned = raw_mac.strip().lower().replace("-", ":")
+    parts = cleaned.split(":")
+    if len(parts) == 6:
+        return ":".join(p.zfill(2) for p in parts)
+    return cleaned
+
+
+def parse_arp_a(
+    output: str,
+    *,
+    local_ip: str = "",
+    local_mac: str = "",
+    gateway_ip: str = "",
+    phone_ips: set[str] | None = None,
+) -> list[LanDevice]:
+    """Parse Windows or macOS `arp -a` output into normalized LanDevice entries."""
+    phones = phone_ips or set()
+    by_ip: dict[str, LanDevice] = {}
+
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        win_m = ARP_WIN_RE.match(line)
+        if win_m:
+            ip_addr, mac_raw, kind = win_m.groups()
+            mac = _normalize_mac(mac_raw)
+            if mac == "ff:ff:ff:ff:ff:ff":
+                continue
+            dev_name = "lan"
+            state = "REACHABLE" if kind.lower() == "dynamic" else kind.upper()
+        else:
+            mac_m = ARP_MAC_RE.match(line)
+            if not mac_m:
+                continue
+            ip_addr, mac_raw, dev_name = mac_m.groups()
+            mac = _normalize_mac(mac_raw)
+            if mac == "ff:ff:ff:ff:ff:ff":
+                continue
+            state = "REACHABLE"
+
+        is_gw = bool(gateway_ip and ip_addr == gateway_ip)
+        is_phone = ip_addr in phones
+        is_local = bool(local_ip and ip_addr == local_ip)
+        role = (
+            "Gateway / Router"
+            if is_gw
+            else "ADB Phone"
+            if is_phone
+            else "This Laptop"
+            if is_local
+            else "LAN Host"
+        )
+        by_ip[ip_addr] = LanDevice(
+            ip=ip_addr,
+            mac=mac,
+            interface=dev_name,
+            state=state,
+            role=role,
+            is_local=is_local,
+            is_gateway=is_gw,
+            is_adb_phone=is_phone,
+        )
+
+    if local_ip and local_ip not in by_ip:
+        by_ip[local_ip] = LanDevice(
+            ip=local_ip,
+            mac=local_mac or "local",
+            interface="local",
+            state="LOCAL",
+            role="This Laptop",
+            hostname=socket.gethostname(),
+            is_local=True,
+        )
+
+    return sorted(
+        by_ip.values(),
+        key=lambda d: (
+            0 if d.is_gateway else 1 if d.is_local else 2 if d.is_adb_phone else 3,
+            tuple(int(p) for p in d.ip.split(".")) if d.ip.count(".") == 3 else (255,),
+        ),
+    )
+
+
 def inspect_network_card(preferred_interface: str | None = None) -> NetworkCardInfo:
-    """Gather comprehensive details about the local Linux Wi-Fi network card."""
+    """Gather comprehensive details about the local Wi-Fi (or fallback wired) network card."""
     info = NetworkCardInfo()
     if not sys.platform.startswith("linux"):
+        ip_addr, subnet = detect_lan_ip(None)
+        info.ipv4 = ip_addr or ""
+        info.subnet_cidr = subnet or ""
+        info.chipset = f"{sys.platform.upper()} Wi-Fi Adapter"
         info.stickers = build_laptop_stickers(info)
         return info
 
     interfaces = discover_wireless_interfaces()
-    iface = preferred_interface or (interfaces[0] if interfaces else "")
+    iface = preferred_interface or (interfaces[0] if interfaces else "") or (
+        detect_default_route_interface() or ""
+    )
     if iface:
         info.interface = validate_interface_name(iface)
 
@@ -615,32 +734,51 @@ def discover_lan_devices(
     active_sweep: bool = False,
     phone_ips: set[str] | None = None,
 ) -> list[LanDevice]:
-    """List IPv4 hosts visible on the local network from the Linux neighbor/ARP cache."""
-    if not sys.platform.startswith("linux"):
-        return []
+    """List IPv4 hosts visible on the local network (Linux ip neigh or Windows/macOS arp -a)."""
+    resolved_iface = interface
+    if sys.platform.startswith("linux") and not resolved_iface:
+        resolved_iface = detect_default_route_interface()
 
-    local_ip, _ = detect_lan_ip(interface)
-    gateway_ip = detect_gateway_ip(interface) if interface else None
+    local_ip, _ = detect_lan_ip(resolved_iface)
+    gateway_ip = detect_gateway_ip(resolved_iface) if (sys.platform.startswith("linux") and resolved_iface) else None
+
+    if active_sweep and local_ip and local_ip.count(".") == 3:
+        prefix = ".".join(local_ip.split(".")[:3])
+        _quick_arp_probe(prefix)
+
+    if not sys.platform.startswith("linux"):
+        arp_bin = shutil.which("arp")
+        if not arp_bin:
+            return []
+        try:
+            out = subprocess.check_output(
+                [arp_bin, "-a"], stderr=subprocess.DEVNULL, text=True, timeout=3.0
+            )
+            return parse_arp_a(
+                out,
+                local_ip=local_ip or "",
+                gateway_ip=gateway_ip or "",
+                phone_ips=phone_ips,
+            )
+        except Exception:
+            return []
+
     local_mac = ""
-    if interface:
-        mac_file = Path(f"/sys/class/net/{validate_interface_name(interface)}/address")
+    if resolved_iface:
+        mac_file = Path(f"/sys/class/net/{validate_interface_name(resolved_iface)}/address")
         if mac_file.is_file():
             try:
                 local_mac = mac_file.read_text(encoding="utf-8").strip().lower()
             except Exception:
                 pass
 
-    if active_sweep and local_ip and local_ip.count(".") == 3:
-        prefix = ".".join(local_ip.split(".")[:3])
-        _quick_arp_probe(prefix)
-
     ip_bin = shutil.which("ip")
     raw_out = ""
     if ip_bin:
         try:
             cmd = [ip_bin, "-4", "neigh", "show"]
-            if interface:
-                cmd.extend(["dev", validate_interface_name(interface)])
+            if resolved_iface:
+                cmd.extend(["dev", validate_interface_name(resolved_iface)])
             raw_out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, text=True, timeout=2.5)
         except Exception:
             raw_out = ""
@@ -649,7 +787,7 @@ def discover_lan_devices(
         raw_out,
         local_ip=local_ip or "",
         local_mac=local_mac,
-        local_iface=interface or "",
+        local_iface=resolved_iface or "",
         gateway_ip=gateway_ip or "",
         phone_ips=phone_ips,
     )
