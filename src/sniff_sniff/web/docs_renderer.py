@@ -81,8 +81,17 @@ def _is_table_separator(line: str) -> bool:
     return all(re.match(r"^:?-{2,}:?$", cell.strip()) for cell in stripped.split("|"))
 
 
+UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)\|")
+
+
 def _split_table_row(line: str) -> list[str]:
-    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+    """Split a GFM table row on unescaped `|` delimiters and unescape `\\|` inside cells."""
+    trimmed = line.strip()
+    if trimmed.startswith("|"):
+        trimmed = trimmed[1:]
+    if trimmed.endswith("|") and not trimmed.endswith(r"\|"):
+        trimmed = trimmed[:-1]
+    return [cell.strip().replace(r"\|", "|") for cell in UNESCAPED_PIPE_RE.split(trimmed)]
 
 
 def render_markdown_to_html(markdown_text: str) -> str:
@@ -143,9 +152,11 @@ def render_markdown_to_html(markdown_text: str) -> str:
                 rows.append(_split_table_row(lines[i]))
                 i += 1
             th_html = "".join(f"<th>{_format_inline(h)}</th>" for h in headers)
+            col_count = len(headers)
             body_html = ""
             for r in rows:
-                tds = "".join(f"<td>{_format_inline(c)}</td>" for c in r)
+                padded = r[:col_count] + [""] * max(0, col_count - len(r))
+                tds = "".join(f"<td>{_format_inline(c)}</td>" for c in padded)
                 body_html += f"<tr>{tds}</tr>"
             out.append(
                 '<div class="table-responsive my-3">'

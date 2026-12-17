@@ -187,6 +187,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             slug = query.get("page", ["quickstart"])[0]
             self._serve_docs_page(slug)
             return
+        if path in ("/favicon.svg", "/favicon.ico"):
+            self._send_static("favicon.svg")
+            return
         if path in ("/styles.css", "/app.js", "/qr.js") or path.startswith("/vendor/"):
             self._send_static(path.lstrip("/"))
             return
