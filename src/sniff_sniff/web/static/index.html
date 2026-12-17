@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sniff Sniff — Wi-Fi RSSI Motion Monitor</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-dot" id="connDot" title="Stream status"></div>
+        <div>
+          <h1>Sniff Sniff</h1>
+          <p class="subtitle" id="modeSubtitle">Connecting to local RF stream…</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="tab-btn active" id="tabLive" type="button">Live</button>
+        <button class="tab-btn" id="tabReplay" type="button">Saved Logs</button>
+      </div>
+    </header>
+
+    <main id="liveView">
+      <section class="room-banner state-offline" id="roomBanner">
+        <div class="room-banner-main">
+          <div>
+            <span class="eyebrow">Room Activity</span>
+            <h2 id="roomStateText">WAITING</h2>
+            <p class="banner-detail" id="roomDetail">Waiting for initial Wi-Fi RSSI samples…</p>
+          </div>
+          <div class="intensity-box">
+            <span class="eyebrow">Intensity</span>
+            <strong id="intensityValue">0%</strong>
+          </div>
+        </div>
+        <div class="intensity-track">
+          <div class="intensity-fill" id="intensityBar" style="width: 0%"></div>
+        </div>
+      </section>
+
+      <section class="card chart-card">
+        <div class="card-header">
+          <div>
+            <h3>Live RSSI Waveform</h3>
+            <span class="muted">Solid = RSSI (dBm) · Dashed = adaptive baseline · Red band = MOTION</span>
+          </div>
+          <div class="legend" id="chartLegend"></div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="signalChart" aria-label="Live Wi-Fi RSSI waveform chart"></canvas>
+        </div>
+      </section>
+
+      <section class="sensor-grid" id="sensorGrid"></section>
+
+      <section class="controls-grid">
+        <div class="card">
+          <h3>Controls</h3>
+          <div class="button-row">
+            <button class="btn btn-primary" id="btnRecalibrate" type="button">Recalibrate Baseline</button>
+            <button class="btn" id="btnPause" type="button">Pause Graph</button>
+            <button class="btn" id="btnSound" type="button">Sound Alert: OFF</button>
+          </div>
+          <div class="slider-group">
+            <label for="deltaSlider">
+              <span>Delta Threshold (Δ)</span>
+              <strong id="deltaVal">2.5 dB</strong>
+            </label>
+            <input id="deltaSlider" type="range" min="1.0" max="10.0" step="0.5" value="2.5" />
+          </div>
+          <div class="slider-group">
+            <label for="stdSlider">
+              <span>Jitter Threshold (σ)</span>
+              <strong id="stdVal">1.2 dB</strong>
+            </label>
+            <input id="stdSlider" type="range" min="0.4" max="5.0" step="0.1" value="1.2" />
+          </div>
+          <p class="hint" id="lanHint"></p>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Motion &amp; Baseline Events</h3>
+            <span class="muted" id="eventCount">0 events</span>
+          </div>
+          <ul class="event-list" id="eventList">
+            <li class="event-empty">No events yet. Walk across the Wi-Fi path to trigger motion.</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <main id="replayView" class="hidden">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h3>Recorded Sessions</h3>
+            <span class="muted">Inspect or download CSV logs recorded under <code>logs/</code></span>
+          </div>
+          <button class="btn" id="btnRefreshSessions" type="button">Refresh</button>
+        </div>
+        <div class="replay-picker">
+          <select id="sessionSelect" aria-label="Select recorded CSV session"></select>
+          <a class="btn btn-primary" id="btnDownloadCsv" href="#" download>Download CSV</a>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="replayChart" aria-label="Recorded session RSSI waveform"></canvas>
+        </div>
+        <div class="legend" id="replayLegend"></div>
+        <p class="hint" id="replayMeta">Select a saved session to inspect its waveform.</p>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
