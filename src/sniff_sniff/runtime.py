@@ -26,6 +26,7 @@ from sniff_sniff.sensors.adb_discover import discover_lan_adb_devices
 from sniff_sniff.sensors.android_adb import AndroidAdbSensor, discover_online_adb_targets
 from sniff_sniff.sensors.ap_watcher import MultiApWatcher
 from sniff_sniff.sensors.base import BaseSensor
+from sniff_sniff.sensors.esp32_csi import Esp32CsiSensor
 from sniff_sniff.sensors.laptop import LaptopWifiSensor, detect_gateway_ip
 from sniff_sniff.sensors.replay import CsvReplaySensor, detect_csv_sensor_columns
 from sniff_sniff.sensors.scanner import AccessPoint, scan_android_aps, scan_laptop_aps
@@ -293,8 +294,44 @@ class MonitoringRuntime:
                     raise
                 self.startup_notes.append(f"Laptop Wi-Fi unavailable ({exc}); checking for ADB phones / standby.")
 
+        if self.config.esp32_udp_port or self.config.esp32_serial:
+            esp_sensor = Esp32CsiSensor(
+                self.stop_event,
+                udp_port=self.config.esp32_udp_port,
+                serial_device=self.config.esp32_serial,
+            )
+            self.sensors.append(esp_sensor)
+            transport = f"UDP:{self.config.esp32_udp_port}" if self.config.esp32_udp_port else str(self.config.esp32_serial)
+            self.sensor_stickers[esp_sensor.sensor_id] = [
+                {
+                    "text": "ESP32-S3 CSI",
+                    "icon": "bi-cpu-fill",
+                    "variant": "success",
+                    "tooltip": f"Live ESP32-S3 raw OFDM Channel State Information stream ({transport})",
+                },
+                {
+                    "text": "52+ Subcarriers",
+                    "icon": "bi-soundwave",
+                    "variant": "info",
+                    "tooltip": "Computes per-subcarrier I/Q amplitudes at 50-100 Hz for high-sensitivity Wi-Fi vision",
+                },
+            ]
+            from sniff_sniff.network_info import SensingVerdict
+
+            self.network_card.csi_capable = True
+            self.network_card.verdict = SensingVerdict(
+                tier="csi_ready",
+                compatible_for_rssi=True,
+                compatible_for_csi=True,
+                badge_text="CSI & RSSI Ready (ESP32-S3)",
+                headline=f"ESP32-S3 CSI receiver active ({transport}) — full subcarrier Wi-Fi sensing enabled",
+                message="Receiving raw Channel State Information (I/Q subcarrier amplitudes) alongside local RSSI receivers.",
+                upgrade_hint="Open the 2D Room Activity Grid to visualize live RF Fresnel zones across your room.",
+                alert_variant="success",
+            )
+
         if self.config.mode == "laptop":
-            self.effective_mode = "laptop"
+            self.effective_mode = "hybrid" if len(self.sensors) > 1 else "laptop"
             return
 
         targets = self._resolve_adb_targets()

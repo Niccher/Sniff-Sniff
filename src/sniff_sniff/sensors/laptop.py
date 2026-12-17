@@ -12,6 +12,7 @@ from pathlib import Path
 
 from sniff_sniff.config import DetectorProfile, LAPTOP_PROFILE, validate_interface_name
 from sniff_sniff.doctor import discover_wireless_interfaces, parse_iw_link
+from sniff_sniff.logging_utils import get_logger
 from sniff_sniff.sensors.base import BaseSensor, Sample
 
 GATEWAY_RE = re.compile(r"default via (\d+\.\d+\.\d+\.\d+)")
@@ -273,13 +274,41 @@ class LaptopWifiSensor(BaseSensor):
             return self._poll_macos(now)
         return None
 
+    def _try_failover_interface(self) -> str | None:
+        """On Linux, switch to another connected wireless interface if current NIC drops."""
+        if not self._platform.startswith("linux"):
+            return None
+        for candidate in discover_wireless_interfaces():
+            if candidate == self.interface:
+                continue
+            prev_iface = self.interface
+            self.interface = candidate
+            sample = self._poll_linux(time.time())
+            if sample is not None:
+                self.label = f"Laptop ({candidate})"
+                get_logger("sensor.laptop").info(
+                    "Auto-switched Wi-Fi interface: %s -> %s", prev_iface, candidate
+                )
+                self._publish_sample(sample)
+                return candidate
+            self.interface = prev_iface
+        return None
+
     def _run(self) -> None:
+        miss_count = 0
         try:
             while not self.stop_event.is_set():
                 sample = self._poll_once()
                 if sample is not None:
+                    miss_count = 0
                     self._publish_sample(sample)
                 else:
+                    miss_count += 1
+                    if miss_count >= 4 and miss_count % 4 == 0:
+                        if self._try_failover_interface() is not None:
+                            miss_count = 0
+                            self.stop_event.wait(self.interval_s)
+                            continue
                     self._publish_error(
                         f"Interface {self.interface} disconnected or unreadable",
                         online=False,

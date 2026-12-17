@@ -273,6 +273,8 @@ def _add_common_sensor_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--log-http", action="store_true", help="Log incoming HTTP/SSE requests")
     parser.add_argument("--no-color", action="store_true", help="Disable ANSI terminal colors (also honors NO_COLOR)")
     parser.add_argument("--force-color", action="store_true", help="Force ANSI terminal colors even when piped")
+    parser.add_argument("--esp32-udp", type=int, default=None, help="Listen for ESP32-S3 CSI frames on UDP port (e.g. 5566)")
+    parser.add_argument("--esp32-serial", default=None, help="Read ESP32-S3 CSI frames from serial port (e.g. /dev/ttyUSB0)")
 
 
 def _config_from_args(args: argparse.Namespace) -> AppConfig:

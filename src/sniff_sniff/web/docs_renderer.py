@@ -31,6 +31,7 @@ DOC_CATALOG: tuple[DocPage, ...] = (
     DocPage("quickstart", "Quickstart & Overview", "bi-rocket-takeoff", "README.md"),
     DocPage("architecture", "Architecture & API", "bi-diagram-3", "docs/architecture.md"),
     DocPage("troubleshooting", "Troubleshooting & Tuning", "bi-wrench-adjustable", "docs/troubleshooting.md"),
+    DocPage("esp32", "ESP32-S3 CSI Plugin", "bi-cpu", "docs/esp32_csi.md"),
     DocPage("changelog", "Changelog", "bi-clock-history", "CHANGELOG.md"),
 )
 
