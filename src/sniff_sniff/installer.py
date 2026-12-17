@@ -192,19 +192,16 @@ def build_portable_pyz(
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
         )
 
-        # Bundle real Markdown docs so `/docs` works inside the standalone `.pyz`
+        # Bundle real Markdown docs + OpenAPI spec preserving relative paths for `.pyz`
         bundled_docs = dst_pkg / "web" / "bundled_docs"
         bundled_docs.mkdir(parents=True, exist_ok=True)
-        for rel in (
-            "README.md",
-            "CHANGELOG.md",
-            "docs/architecture.md",
-            "docs/troubleshooting.md",
-            "docs/esp32_csi.md",
-        ):
-            src_doc = repo_root / rel
+        for top_file in ("README.md", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md"):
+            src_doc = repo_root / top_file
             if src_doc.is_file():
-                shutil.copy2(src_doc, bundled_docs / src_doc.name)
+                shutil.copy2(src_doc, bundled_docs / top_file)
+        docs_dir = repo_root / "docs"
+        if docs_dir.is_dir():
+            shutil.copytree(docs_dir, bundled_docs / "docs")
 
         # Write portable __main__.py entry that defaults bare invocation to `run --mode auto --lan`
         entry_main = stage / "__main__.py"

@@ -30,9 +30,16 @@ class DocPage:
 
 DOC_CATALOG: tuple[DocPage, ...] = (
     DocPage("quickstart", "Quickstart & Overview", "bi-rocket-takeoff", "README.md"),
-    DocPage("architecture", "Architecture & API", "bi-diagram-3", "docs/architecture.md"),
-    DocPage("troubleshooting", "Troubleshooting & Tuning", "bi-wrench-adjustable", "docs/troubleshooting.md"),
-    DocPage("esp32", "ESP32-S3 CSI Plugin", "bi-cpu", "docs/esp32_csi.md"),
+    DocPage("hub", "Engineering Hub", "bi-compass", "docs/README.md"),
+    DocPage("setup", "Setup & Run", "bi-play-circle", "docs/user/setup-and-run.md"),
+    DocPage("sensitivity", "Sensitivity & Room Setup", "bi-speedometer2", "docs/user/sensitivity-and-room-setup.md"),
+    DocPage("architecture", "Architecture Overview", "bi-diagram-3", "docs/architecture/overview.md"),
+    DocPage("communication", "Communication & SSE", "bi-broadcast", "docs/architecture/communication.md"),
+    DocPage("api", "REST & SSE Contract", "bi-braces", "docs/api/contract.md"),
+    DocPage("threat-model", "Threat Model (STRIDE)", "bi-shield-check", "docs/architecture/threat-model.md"),
+    DocPage("esp32", "ESP32-S3 CSI Plugin", "bi-cpu", "docs/sensors/esp32-csi.md"),
+    DocPage("making-changes", "Making Changes", "bi-code-slash", "docs/engineering/making-changes.md"),
+    DocPage("troubleshooting", "Troubleshooting", "bi-wrench-adjustable", "docs/user/troubleshooting.md"),
     DocPage("changelog", "Changelog", "bi-clock-history", "CHANGELOG.md"),
 )
 
@@ -53,11 +60,34 @@ def _format_inline(raw: str) -> str:
 
     def _safe_link(match: re.Match[str]) -> str:
         label, href = match.group(1), match.group(2).strip()
-        # Map internal docs links cleanly to /docs?page=<slug>
+        # Map internal docs links cleanly to /docs?page=<slug> or /api/openapi.yaml
         internal_map = {
-            "docs/architecture.md": "/docs?page=architecture",
-            "docs/troubleshooting.md": "/docs?page=troubleshooting",
             "README.md": "/docs?page=quickstart",
+            "../README.md": "/docs?page=quickstart",
+            "docs/README.md": "/docs?page=hub",
+            "docs/user/setup-and-run.md": "/docs?page=setup",
+            "user/setup-and-run.md": "/docs?page=setup",
+            "docs/user/sensitivity-and-room-setup.md": "/docs?page=sensitivity",
+            "user/sensitivity-and-room-setup.md": "/docs?page=sensitivity",
+            "docs/user/troubleshooting.md": "/docs?page=troubleshooting",
+            "user/troubleshooting.md": "/docs?page=troubleshooting",
+            "docs/troubleshooting.md": "/docs?page=troubleshooting",
+            "docs/architecture/overview.md": "/docs?page=architecture",
+            "architecture/overview.md": "/docs?page=architecture",
+            "docs/architecture.md": "/docs?page=architecture",
+            "docs/architecture/communication.md": "/docs?page=communication",
+            "architecture/communication.md": "/docs?page=communication",
+            "docs/architecture/threat-model.md": "/docs?page=threat-model",
+            "architecture/threat-model.md": "/docs?page=threat-model",
+            "docs/api/contract.md": "/docs?page=api",
+            "api/contract.md": "/docs?page=api",
+            "docs/api/openapi.yaml": "/api/openapi.yaml",
+            "api/openapi.yaml": "/api/openapi.yaml",
+            "openapi.yaml": "/api/openapi.yaml",
+            "docs/sensors/esp32-csi.md": "/docs?page=esp32",
+            "sensors/esp32-csi.md": "/docs?page=esp32",
+            "docs/engineering/making-changes.md": "/docs?page=making-changes",
+            "engineering/making-changes.md": "/docs?page=making-changes",
             "CHANGELOG.md": "/docs?page=changelog",
         }
         if href in internal_map:
@@ -215,22 +245,31 @@ def render_markdown_to_html(markdown_text: str) -> str:
     return "\n".join(out)
 
 
+def _read_repo_or_bundled(rel_path: str, *, repo_root: Path = REPO_ROOT) -> str | None:
+    """Read a documentation or spec file from repo checkout or `.pyz` bundled_docs."""
+    target = repo_root / rel_path
+    if target.is_file():
+        return target.read_text(encoding="utf-8")
+    try:
+        bundled = importlib.resources.files("sniff_sniff.web").joinpath(
+            "bundled_docs", *Path(rel_path).parts
+        )
+        if bundled.is_file():
+            return bundled.read_text(encoding="utf-8")
+    except Exception:
+        pass
+    return None
+
+
+def load_openapi_spec(*, repo_root: Path = REPO_ROOT) -> str | None:
+    """Load the OpenAPI 3.0.3 YAML specification from repo or `.pyz` bundle."""
+    return _read_repo_or_bundled("docs/api/openapi.yaml", repo_root=repo_root)
+
+
 def load_doc_page(slug: str, *, repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     """Load and render one allowlisted documentation page (supports both repo and `.pyz` zipapp)."""
     page = next((p for p in DOC_CATALOG if p.slug == slug), DOC_CATALOG[0])
-    target = repo_root / page.rel_path
-    raw_md: str | None = None
-    if target.is_file():
-        raw_md = target.read_text(encoding="utf-8")
-    else:
-        try:
-            bundled = importlib.resources.files("sniff_sniff.web").joinpath(
-                "bundled_docs", Path(page.rel_path).name
-            )
-            if bundled.is_file():
-                raw_md = bundled.read_text(encoding="utf-8")
-        except Exception:
-            raw_md = None
+    raw_md = _read_repo_or_bundled(page.rel_path, repo_root=repo_root)
 
     if raw_md is not None:
         rendered = render_markdown_to_html(raw_md)

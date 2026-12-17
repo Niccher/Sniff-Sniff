@@ -17,7 +17,7 @@ from sniff_sniff.logging_utils import get_logger, get_ring_buffer
 from sniff_sniff.runtime import MonitoringRuntime
 from sniff_sniff.storage.logger import list_sessions, load_session_series, resolve_safe_session_path
 from sniff_sniff.versioning import get_build_info
-from sniff_sniff.web.docs_renderer import load_doc_page
+from sniff_sniff.web.docs_renderer import load_doc_page, load_openapi_spec
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -77,6 +77,14 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if self.server.runtime.config.log_http:
             get_logger("http").info("%s - %s", self.address_string(), format % args)
         return
+
+    def _send_bytes(self, body: bytes, content_type: str, status: int = HTTPStatus.OK) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _send_html(self, content: str, status: int = HTTPStatus.OK) -> None:
         body = content.encode("utf-8")
@@ -229,6 +237,13 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/docs":
             slug = query.get("page", ["quickstart"])[0]
             self._send_json(load_doc_page(slug))
+            return
+        if path == "/api/openapi.yaml":
+            spec = load_openapi_spec()
+            if spec is None:
+                self._send_json({"error": "OpenAPI spec not found"}, HTTPStatus.NOT_FOUND)
+                return
+            self._send_bytes(spec.encode("utf-8"), "application/yaml; charset=utf-8")
             return
         if path == "/api/events":
             self._handle_sse()

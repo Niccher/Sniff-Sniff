@@ -95,6 +95,15 @@ class TestWebDashboardApi(unittest.TestCase):
         self.assertIn('rel="icon"', html)
         self.assertIn("roomGridCanvas", html)
         self.assertIn("logsModal", html)
+        self.assertIn("labelModeGroup", html)
+        self.assertIn("sensitivityMarginWrap", html)
+        self.assertIn("occupancyHoldSelect", html)
+
+        # Verify live OpenAPI 3.0.3 YAML endpoint
+        openapi_code, openapi_yaml = self._request("GET", "/api/openapi.yaml")
+        self.assertEqual(openapi_code, 200)
+        self.assertIn("openapi: 3.0.3", openapi_yaml)
+        self.assertIn("/api/status:", openapi_yaml)
 
         # Verify SVG & ICO favicon routes
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
@@ -220,14 +229,22 @@ class TestWebDashboardApi(unittest.TestCase):
         self.assertEqual(json.loads(text)["watchlist"], [])
 
     def test_config_update_and_validation(self) -> None:
-        status, text = self._request("POST", "/api/config", {"delta_enter": 3.5, "std_enter": 1.6})
+        status, text = self._request(
+            "POST",
+            "/api/config",
+            {"delta_enter": 3.5, "std_enter": 1.6, "occupancy_hold_s": 300},
+        )
         self.assertEqual(status, 200)
         body = json.loads(text)
         self.assertTrue(body["ok"])
         self.assertEqual(body["thresholds"]["laptop"]["delta_enter"], 3.5)
+        self.assertEqual(body["occupancy_hold_s"], 300.0)
 
         bad_status, _ = self._request("POST", "/api/config", {"delta_enter": 99.0})
         self.assertEqual(bad_status, 400)
+
+        bad_hold, _ = self._request("POST", "/api/config", {"occupancy_hold_s": 5.0})
+        self.assertEqual(bad_hold, 400)
 
     def test_sessions_list_load_and_recalibrate(self) -> None:
         status, text = self._request("GET", "/api/sessions")

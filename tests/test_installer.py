@@ -79,7 +79,9 @@ class TestInstallerAndZipapp(unittest.TestCase):
                 self.assertIn("sniff_sniff/web/static/favicon.svg", names)
                 self.assertIn("sniff_sniff/web/static/index.html", names)
                 self.assertIn("sniff_sniff/web/bundled_docs/README.md", names)
-                self.assertIn("sniff_sniff/web/bundled_docs/esp32_csi.md", names)
+                self.assertIn("sniff_sniff/web/bundled_docs/docs/README.md", names)
+                self.assertIn("sniff_sniff/web/bundled_docs/docs/sensors/esp32-csi.md", names)
+                self.assertIn("sniff_sniff/web/bundled_docs/docs/api/openapi.yaml", names)
 
 
 if __name__ == "__main__":

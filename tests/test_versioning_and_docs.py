@@ -79,6 +79,42 @@ A paragraph with **bold**, *italic*, `inline_code`, and [Arch](docs/architecture
         fallback = load_doc_page("../../etc/passwd")
         self.assertEqual(fallback["slug"], "quickstart")
 
+    def test_markdown_internal_links_and_mkdocs_nav_integrity(self) -> None:
+        import re
+
+        from sniff_sniff.versioning import REPO_ROOT
+        from sniff_sniff.web.docs_renderer import load_openapi_spec
+
+        # Verify OpenAPI 3.0.3 spec loads cleanly
+        spec = load_openapi_spec()
+        self.assertIsNotNone(spec)
+        assert spec is not None
+        self.assertIn("openapi: 3.0.3", spec)
+
+        # Verify every nav target in mkdocs.yml exists under docs/
+        mkdocs_file = REPO_ROOT / "mkdocs.yml"
+        self.assertTrue(mkdocs_file.is_file())
+        mkdocs_text = mkdocs_file.read_text(encoding="utf-8")
+        nav_paths = re.findall(r":\s+([A-Za-z0-9_./-]+\.md)\s*$", mkdocs_text, flags=re.MULTILINE)
+        self.assertGreaterEqual(len(nav_paths), 20)
+        for rel in nav_paths:
+            self.assertTrue((REPO_ROOT / "docs" / rel).is_file(), f"Missing mkdocs nav target: docs/{rel}")
+
+        # Verify every relative Markdown link across README.md and docs/**/*.md resolves on disk
+        link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+        md_files = [REPO_ROOT / "README.md", *(REPO_ROOT / "docs").rglob("*.md")]
+        for md_path in md_files:
+            content = md_path.read_text(encoding="utf-8")
+            for raw_href in link_re.findall(content):
+                href = raw_href.split("#", 1)[0].strip()
+                if not href or href.startswith(("http://", "https://", "mailto:", "/")):
+                    continue
+                resolved = (md_path.parent / href).resolve()
+                self.assertTrue(
+                    resolved.exists(),
+                    f"Broken relative link `{raw_href}` in {md_path.relative_to(REPO_ROOT)}",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
