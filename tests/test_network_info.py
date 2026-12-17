@@ -13,6 +13,7 @@ from sniff_sniff.network_info import (
     PhoneHardwareInfo,
     build_laptop_stickers,
     build_phone_stickers,
+    evaluate_chipset_verdict,
     freq_to_band_and_channel,
     parse_arp_a,
     parse_ip_neigh,
@@ -172,6 +173,42 @@ Interface: 192.168.1.50 --- 0xc
         self.assertIn("Android 16", p_texts)
         self.assertIn("mt6789", p_texts)
         self.assertIn("ADB Wi-Fi", p_texts)
+
+    def test_evaluate_chipset_verdict_tiers(self) -> None:
+        # 1. CSI-ready chipset (Intel AX210)
+        csi_card = NetworkCardInfo(
+            interface="wlp2s0",
+            chipset="Intel Corporation Wi-Fi 6E AX210",
+            driver="iwlwifi",
+            csi_capable=True,
+            monitor_mode_supported=True,
+        )
+        v_csi = evaluate_chipset_verdict(csi_card)
+        self.assertEqual(v_csi.tier, "csi_ready")
+        self.assertTrue(v_csi.compatible_for_rssi)
+        self.assertTrue(v_csi.compatible_for_csi)
+        self.assertEqual(v_csi.alert_variant, "success")
+
+        # 2. RSSI-only chipset (Intel 8265)
+        rssi_card = NetworkCardInfo(
+            interface="wlp2s0",
+            chipset="Intel Corporation Wireless 8265",
+            driver="iwlwifi",
+            csi_capable=False,
+            monitor_mode_supported=True,
+        )
+        v_rssi = evaluate_chipset_verdict(rssi_card)
+        self.assertEqual(v_rssi.tier, "rssi_supported")
+        self.assertTrue(v_rssi.compatible_for_rssi)
+        self.assertFalse(v_rssi.compatible_for_csi)
+        self.assertIn("ESP32-S3", v_rssi.upgrade_hint)
+
+        # 3. No Wi-Fi adapter (e.g. Ethernet-only desktop)
+        no_wifi = NetworkCardInfo(interface="eth0", chipset="Realtek PCIe GbE Ethernet", driver="r8169")
+        v_none = evaluate_chipset_verdict(no_wifi)
+        self.assertEqual(v_none.tier, "unsupported")
+        self.assertFalse(v_none.compatible_for_rssi)
+        self.assertEqual(v_none.alert_variant, "warning")
 
 
 if __name__ == "__main__":

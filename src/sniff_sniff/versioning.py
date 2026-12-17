@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.3.1"
 API_VERSION = "1"
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

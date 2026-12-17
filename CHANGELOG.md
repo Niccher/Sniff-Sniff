@@ -4,6 +4,14 @@ All notable changes to **Sniff Sniff** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-17
+
+### Added
+- **Wi-Fi Sensing Chipset Compatibility Verdict (`SensingVerdict`):** Evaluates whether the local Wi-Fi adapter is `CSI & RSSI Ready`, `RSSI Ready · No Raw CSI`, or `No Wi-Fi Sensing Card`, showing an informative banner in the Web UI and a clear verdict in `./sniff doctor` and startup logs.
+- **Dark & Light Theme Switcher:** Native Bootstrap 5 `data-bs-theme` toggle persisted in `localStorage` across both `/` and `/docs`, including theme-aware `<canvas>` waveforms and PNG exports.
+- **Out-of-the-Box Fallbacks:** Automatic next-free-port binding (`8765–8780`) when default port is occupied, graceful `standby` mode if no Wi-Fi card or phone is attached yet, and optional `--open` browser auto-launch.
+- **Expanded Wi-Fi-as-a-Camera README (~245 lines):** Full Fresnel-zone room setup diagram, layered architectural plan, DSP profile reference, complete tech stack, REST/SSE API table, and CSI upgrade roadmap.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

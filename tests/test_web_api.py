@@ -86,10 +86,12 @@ class TestWebDashboardApi(unittest.TestCase):
             code, _ = self._request("GET", asset)
             self.assertEqual(code, 200, f"Expected 200 for {asset}")
 
-        # Verify cache-busting query string & live footer replaced template placeholders
+        # Verify cache-busting query string, theme toggle, chipset banner & live footer
         self.assertNotIn("{{ASSET_VERSION}}", html)
         self.assertNotIn("{{COMMIT_HASH}}", html)
         self.assertIn("Commit", html)
+        self.assertIn("btnThemeToggle", html)
+        self.assertIn("chipsetVerdictBanner", html)
 
         # Verify static traversal is blocked
         bad_code, _ = self._request("GET", "/vendor/../../pyproject.toml")
@@ -101,9 +103,18 @@ class TestWebDashboardApi(unittest.TestCase):
         self.assertEqual(data["mode"], "replay")
         self.assertIn("build", data)
         self.assertIn("commit_hash", data["build"])
+        self.assertIn("verdict", data["network_card"])
         self.assertIn("thresholds", data)
         self.assertIn("kpis", data)
         self.assertIn("sensor_stickers", data)
+
+    def test_auto_port_fallback_binds_next_free_port(self) -> None:
+        # Attempt to bind the exact port already occupied by self.server with auto_port_fallback=True
+        srv2 = create_web_server(self.runtime, "127.0.0.1", self.port, auto_port_fallback=True)
+        try:
+            self.assertGreater(srv2.server_address[1], self.port)
+        finally:
+            srv2.server_close()
 
     def test_docs_hub_and_live_sse_stream(self) -> None:
         code, docs_html = self._request("GET", "/docs?page=architecture")
