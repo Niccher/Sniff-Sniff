@@ -6,6 +6,7 @@ import html
 import importlib.resources
 import posixpath
 import re
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,9 +16,11 @@ from sniff_sniff.versioning import REPO_ROOT
 INLINE_CODE_RE = re.compile(r"`([^`]+)`")
 BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
 ITALIC_RE = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
+BADGE_LINK_RE = re.compile(r"\[!\[([^\]]*)\]\(([^)]+)\)\]\(([^)]+)\)")
 LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 ORDERED_ITEM_RE = re.compile(r"^\d+\.\s+(.*)$")
 UNESCAPED_PIPE_RE = re.compile(r"(?<!\\)\|")
+GH_ALERT_RE = re.compile(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$")
 
 
 @dataclass(frozen=True)
@@ -210,19 +213,98 @@ def _resolve_internal_href(href: str, current_rel_path: str) -> str | None:
     return None
 
 
+def _render_offline_badge(alt: str, img_url: str, href: str, current_rel_path: str) -> str:
+    """Render Shields.io Markdown badges as 100% offline Bootstrap 5 pill badges inside `/docs`."""
+    unescaped_img = html.unescape(img_url).strip()
+    unescaped_href = html.unescape(href).strip()
+
+    left_txt = alt or "Badge"
+    right_txt = ""
+    variant = "secondary"
+
+    if "img.shields.io/badge/" in unescaped_img:
+        spec = unescaped_img.split("img.shields.io/badge/", 1)[1].split("?", 1)[0]
+        spec = spec.removesuffix(".svg")
+        # Split on single hyphens (preserve `--` escaped hyphens)
+        parts = [
+            urllib.parse.unquote(p).replace("--", "-").replace("_", " ")
+            for p in re.split(r"(?<!-)-(?!-)", spec)
+        ]
+        if len(parts) >= 3:
+            left_txt, right_txt, raw_color = parts[0], parts[1], parts[-1].lower()
+        elif len(parts) == 2:
+            left_txt, raw_color = parts[0], parts[1].lower()
+        else:
+            raw_color = "secondary"
+
+        if raw_color in ("brightgreen", "green", "success", "10b981", "16a34a"):
+            variant = "success"
+        elif raw_color in ("orange", "yellow", "warning", "f59e0b"):
+            variant = "warning"
+        elif raw_color in ("red", "critical", "ef4444"):
+            variant = "danger"
+        elif raw_color in ("cyan", "teal", "0ea5e9", "06b6d4", "14b8a6", "informational"):
+            variant = "info"
+        elif raw_color in ("blue", "3776ab", "0284c7", "7952b3", "6f42c1", "purple"):
+            variant = "primary"
+
+    low = left_txt.lower()
+    icon = "bi-tag-fill"
+    if "release" in low or "version" in low:
+        icon = "bi-tag-fill"
+    elif "status" in low:
+        icon = "bi-activity"
+    elif "license" in low:
+        icon = "bi-file-earmark-check-fill"
+    elif "python" in low:
+        icon = "bi-filetype-py"
+    elif "ui" in low or "bootstrap" in low:
+        icon = "bi-bootstrap-fill"
+    elif "sensor" in low or "wi-fi" in low or "wifi" in low:
+        icon = "bi-wifi"
+    elif "test" in low:
+        icon = "bi-check2-circle"
+    elif "dep" in low:
+        icon = "bi-box-seam-fill"
+
+    label_html = (
+        f'<i class="bi {icon} me-1"></i><strong>{html.escape(left_txt)}</strong>'
+        + (f': {html.escape(right_txt)}' if right_txt else "")
+    )
+    pill = f'<span class="badge rounded-pill text-bg-{variant} me-1 mb-1 px-2 py-1">{label_html}</span>'
+
+    if unescaped_href.lower().startswith(("javascript:", "data:", "vbscript:")):
+        return pill
+    internal_url = _resolve_internal_href(unescaped_href, current_rel_path)
+    if internal_url is not None:
+        return f'<a href="{internal_url}" class="text-decoration-none">{pill}</a>'
+    if unescaped_href.startswith(("http://", "https://", "/")):
+        target = ' target="_blank" rel="noopener noreferrer"' if unescaped_href.startswith("http") else ""
+        return f'<a href="{html.escape(unescaped_href, quote=True)}" class="text-decoration-none"{target}>{pill}</a>'
+    return pill
+
+
 def _format_inline(raw: str, *, current_rel_path: str = "README.md") -> str:
-    """Safely escape text and convert inline Markdown (`code`, **bold**, *italic*, links)."""
+    """Safely escape text and convert inline Markdown (`code`, **bold**, *italic*, badges, links)."""
     escaped = html.escape(raw, quote=True)
 
-    # Protect inline code spans from further emphasis replacement
-    code_tokens: list[str] = []
+    # Protect inline code spans and offline badges from further emphasis replacement
+    tokens: list[str] = []
 
     def _stash_code(match: re.Match[str]) -> str:
-        idx = len(code_tokens)
-        code_tokens.append(f'<code class="doc-inline-code">{match.group(1)}</code>')
-        return f"@@CODE{idx}@@"
+        idx = len(tokens)
+        tokens.append(f'<code class="doc-inline-code">{match.group(1)}</code>')
+        return f"@@TOK{idx}@@"
+
+    def _stash_badge(match: re.Match[str]) -> str:
+        idx = len(tokens)
+        tokens.append(
+            _render_offline_badge(match.group(1), match.group(2), match.group(3), current_rel_path)
+        )
+        return f"@@TOK{idx}@@"
 
     text = INLINE_CODE_RE.sub(_stash_code, escaped)
+    text = BADGE_LINK_RE.sub(_stash_badge, text)
 
     def _safe_link(match: re.Match[str]) -> str:
         label, href = match.group(1), match.group(2).strip()
@@ -240,8 +322,8 @@ def _format_inline(raw: str, *, current_rel_path: str = "README.md") -> str:
     text = BOLD_RE.sub(r"<strong>\1</strong>", text)
     text = ITALIC_RE.sub(r"<em>\1</em>", text)
 
-    for idx, snippet in enumerate(code_tokens):
-        text = text.replace(f"@@CODE{idx}@@", snippet)
+    for idx, snippet in enumerate(tokens):
+        text = text.replace(f"@@TOK{idx}@@", snippet)
     return text
 
 
@@ -364,19 +446,46 @@ def render_markdown_to_html(markdown_text: str, *, current_rel_path: str = "READ
             out.append('<ol class="mb-3">' + "".join(items) + "</ol>")
             continue
 
-        # Blockquote
+        # Blockquote / GitHub Alert (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`, ...)
         if stripped.startswith("> "):
-            bq_lines: list[str] = []
-            while i < n and lines[i].strip().startswith("> "):
-                bq_lines.append(
-                    _format_inline(lines[i].strip()[2:], current_rel_path=current_rel_path)
-                )
+            raw_bq: list[str] = []
+            while i < n and lines[i].strip().startswith(">"):
+                s_ln = lines[i].strip()
+                raw_bq.append(s_ln[2:] if s_ln.startswith("> ") else s_ln[1:].strip())
                 i += 1
-            out.append(
-                '<blockquote class="blockquote small border-start border-info border-3 ps-3 text-secondary my-3">'
-                + "<br/>".join(bq_lines)
-                + "</blockquote>"
-            )
+            alert_m = GH_ALERT_RE.match(raw_bq[0].strip()) if raw_bq else None
+            if alert_m:
+                kind = alert_m.group(1)
+                alert_styles = {
+                    "NOTE": ("info", "bi-info-circle-fill", "Note"),
+                    "TIP": ("success", "bi-lightbulb-fill", "Tip"),
+                    "IMPORTANT": ("primary", "bi-exclamation-circle-fill", "Important"),
+                    "WARNING": ("warning", "bi-exclamation-triangle-fill", "Warning"),
+                    "CAUTION": ("danger", "bi-shield-exclamation", "Caution"),
+                }
+                variant, icon, title = alert_styles[kind]
+                body_lines = [
+                    _format_inline(ln, current_rel_path=current_rel_path)
+                    for ln in raw_bq[1:]
+                    if ln.strip()
+                ]
+                out.append(
+                    f'<div class="alert alert-{variant} small my-3 py-2 px-3">'
+                    f'<div class="fw-semibold mb-1"><i class="bi {icon} me-1"></i>{title}</div>'
+                    + "<br/>".join(body_lines)
+                    + "</div>"
+                )
+            else:
+                bq_lines = [
+                    _format_inline(ln, current_rel_path=current_rel_path)
+                    for ln in raw_bq
+                    if ln.strip()
+                ]
+                out.append(
+                    '<blockquote class="blockquote small border-start border-info border-3 ps-3 text-secondary my-3">'
+                    + "<br/>".join(bq_lines)
+                    + "</blockquote>"
+                )
             continue
 
         # Paragraph

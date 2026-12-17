@@ -1,5 +1,15 @@
 # 📡 Sniff Sniff
 
+[![Release](https://img.shields.io/badge/Release-v0.5.0-blue.svg?logo=github)](https://github.com/Niccher/Sniff-Sniff/releases)
+[![Status](https://img.shields.io/badge/Status-Active_WIP-orange.svg)](CONTRIBUTING.md)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.12%2B_Stdlib-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
+[![Dependencies](https://img.shields.io/badge/Dependencies-Zero-14b8a6.svg)](pyproject.toml)
+[![Web UI](https://img.shields.io/badge/Web_UI-Bootstrap_5.3_Offline-7952B3.svg?logo=bootstrap&logoColor=white)](docs/architecture/overview.md)
+[![Sensors](https://img.shields.io/badge/Sensors-Wi--Fi_%C2%B7_ADB_%C2%B7_ESP32--S3-0ea5e9.svg?logo=wifi&logoColor=white)](docs/sensors/laptop-wifi.md)
+[![Tests](https://img.shields.io/badge/Tests-61_Passing-brightgreen.svg)](docs/engineering/testing.md)
+
+> [!NOTE]
 > **Status: Active Work in Progress (WIP)** — Sniff Sniff is an open-source **hobby & personal passion project** built with clean, zero-dependency engineering so it can **grow from a single laptop RSSI sensor to multi-node room vision and 52-subcarrier CSI imaging**. Fellow coders, RF tinkerers, and contributors are warmly welcome to join in, open issues, and submit Pull/Merge Requests!
 
 A personal, self-hostable, local-first **Wi-Fi-as-a-camera & RF motion vision system**. Sniff Sniff turns everyday 2.4 GHz and 5 GHz Wi-Fi radio ripples from your laptop, your Android phone (over ADB), unconnected neighboring routers, or an ESP32-S3 board into real-time indoor presence & movement detection—complete with an interactive 2D Room Vision floorplan, live `<canvas>` waveforms, CSV replay, and zero third-party installs.
@@ -11,7 +21,7 @@ Software engineers & contributors: [docs/README.md](docs/README.md) · [CONTRIBU
 
 ---
 
-## Hobby Project, Architected to Scale
+## 🚀 Hobby Project, Architected to Scale
 
 Sniff Sniff started as a hands-on home Wi-Fi sensing experiment for **solo tinkerers and home labs** who want a transparent, privacy-first RF motion monitor with zero external packages or cloud dependencies. At the same time, its `BaseSensor` → DSP → Fusion → SSE pipeline is architected to grow cleanly across three hardware tiers:
 
@@ -22,7 +32,7 @@ Sniff Sniff started as a hands-on home Wi-Fi sensing experiment for **solo tinke
 
 ---
 
-## Repository Topology & External Interactions
+## 🧭 Repository Topology & External Interactions
 
 This is a **self-contained, single-repository full-stack project**—no sibling repositories, virtualenvs, or `pip install` steps are required to run Sniff Sniff. The Python 3.12 sensor backends, DSP fusion core, local HTTP/SSE server, vendored Bootstrap 5.3.3 + Bootstrap Icons UI, offline `/docs` hub, and `.pyz` zipapp builder all live in this repository.
 
@@ -33,7 +43,7 @@ At runtime, Sniff Sniff interacts with:
 
 ---
 
-## Tech Stack
+## 🛠️ Tech Stack
 
 | Layer | Technology | What It Does |
 |---|---|---|
@@ -47,7 +57,7 @@ At runtime, Sniff Sniff interacts with:
 
 ---
 
-## System & Sensing Architecture
+## 🏗️ System & Sensing Architecture
 
 ```mermaid
 flowchart LR
@@ -95,7 +105,7 @@ For deeper diagrams, sequence flows, and STRIDE threat modeling, see [docs/archi
 
 ---
 
-## What's Included (v0.5.0)
+## ✨ What's Included (v0.5.0)
 
 - **Interactive 2D Room RF Vision Grid & Link Map** — drag Router, Laptop, Phone, ESP32-S3, and Watched Neighbor AP nodes onto your room floorplan (persisted in `localStorage`), double-click any node to assign a room zone name (e.g., *Front Door*, *Desk*), and watch real-time Fresnel corridors glow emerald or crimson (with Watched APs accurately anchored to Laptop).
 - **Honest Smart-Home Presence Labels & Hold Timer** — switch between **Plain Mode** (`Clear / Likely Empty`, `Occupied / Quiet`, `Motion · <Zone>`, `Active Movement`) and **RF Tech Mode** (`STILL`, `MOTION`, `MULTI_PATH_MOTION`), backed by a configurable occupancy hold timer (`1m / 2m / 5m / 10m`, default `2m`) so sitting quietly never falsely flashes "Empty".
@@ -107,7 +117,7 @@ For deeper diagrams, sequence flows, and STRIDE threat modeling, see [docs/archi
 
 ---
 
-## Pages & Interfaces (Local App)
+## 🖥️ Pages & Interfaces (Local App)
 
 Once running locally at `http://127.0.0.1:8765/` (or `http://<LAPTOP_LAN_IP>:8765/` with `--lan`):
 
@@ -122,7 +132,7 @@ Once running locally at `http://127.0.0.1:8765/` (or `http://<LAPTOP_LAN_IP>:876
 
 ---
 
-## Prerequisites
+## 📋 Prerequisites
 
 - **Python 3.12+** (standard library only — **0 `pip` packages** required at runtime).
 - **Linux (primary):** `iw` (or `/proc/net/wireless`), `ip` (`iproute2`); optional `lspci` (chipset sticker), `nmcli` (nearby AP scans), `notify-send` (desktop alerts).
@@ -132,7 +142,7 @@ Once running locally at `http://127.0.0.1:8765/` (or `http://<LAPTOP_LAN_IP>:876
 
 ---
 
-## Wi-Fi as a Camera: Sensing Tiers, Room Setup & Sensitivity
+## 📷 Wi-Fi as a Camera: Sensing Tiers, Room Setup & Sensitivity
 
 Every Wi-Fi router fills your room with 2.4/5 GHz waves. Because the human body absorbs and scatters radio waves, walking through the **Fresnel corridor** between router and receiver produces measurable `3–10 dB` RSSI shifts—no light or line-of-sight camera required.
 
@@ -149,7 +159,7 @@ Every Wi-Fi router fills your room with 2.4/5 GHz waves. Because the human body 
 
 ---
 
-## Installation & One-Command Run
+## 📦 Installation & One-Command Run
 
 ### Option A — `git clone` (Recommended for Operators & Developers)
 
@@ -199,7 +209,7 @@ sudo ./sniff monitor -c 7  # Passive 10 Hz 802.11 Radiotap beacon sniffer (auto-
 
 ---
 
-## Safety Defaults, Privacy & Configuration
+## 🛡️ Safety Defaults, Privacy & Configuration
 
 - **Loopback-first boundary:** `./sniff laptop` binds `127.0.0.1:8765`. LAN exposure (`0.0.0.0:8765`) is explicit via `--lan`, `./sniff`, `./sniff hybrid`, or `./sniff phone` (allow only your local subnet in UFW: `sudo ufw allow from <YOUR_SUBNET> to any port 8765 proto tcp`).
 - **Injection & path-traversal hardened:** All subprocess calls use argument lists (`shell=False`) with strict regex validation on interfaces, BSSIDs, ADB targets, and webhook URLs; static assets and CSV downloads enforce strict root containment.
@@ -225,7 +235,7 @@ Full configuration reference: [docs/user/configuration.md](docs/user/configurati
 
 ---
 
-## Troubleshooting
+## 🔧 Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -239,7 +249,7 @@ More fixes: [docs/user/troubleshooting.md](docs/user/troubleshooting.md).
 
 ---
 
-## Repository Files, Contributing & License
+## 🤝 Repository Files, Contributing & License
 
 We love fellow coders and RF enthusiasts jumping in! Whether you want to add a new sensor plugin, tune DSP profiles, improve the 2D Room Grid, or expand docs, start with the standard repository files below:
 
