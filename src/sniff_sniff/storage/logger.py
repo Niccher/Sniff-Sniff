@@ -186,6 +186,15 @@ class SessionLogger:
             except Exception:
                 pass
 
+    def update_sensors(self, sensor_ids: list[str]) -> None:
+        """Roll to a new CSV part file when a sensor is hot-attached mid-session."""
+        updated = list(sensor_ids)
+        if updated == self.sensor_ids:
+            return
+        self.sensor_ids = updated
+        if self.enabled:
+            self._open_new_file()
+
     def write(self, snapshot: RoomSnapshot) -> None:
         if not self.enabled or not self._writer or not self._fh:
             return

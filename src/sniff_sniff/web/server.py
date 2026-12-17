@@ -269,6 +269,11 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "message": "Recalibration triggered"})
             return
 
+        if path == "/api/adb/discover":
+            result = self.server.runtime.discover_and_attach_phones(active_probe=True)
+            self._send_json({"ok": True, **result})
+            return
+
         if path == "/api/marker":
             try:
                 body = self._read_json_body()

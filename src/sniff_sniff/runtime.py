@@ -21,6 +21,7 @@ from sniff_sniff.network_info import (
     inspect_network_card,
     inspect_phone_hardware,
 )
+from sniff_sniff.sensors.adb_discover import discover_lan_adb_devices
 from sniff_sniff.sensors.android_adb import AndroidAdbSensor, discover_online_adb_targets
 from sniff_sniff.sensors.base import BaseSensor
 from sniff_sniff.sensors.laptop import LaptopWifiSensor, detect_gateway_ip
@@ -131,7 +132,17 @@ class MonitoringRuntime:
     def _resolve_adb_targets(self) -> list[tuple[str, str]]:
         if self.config.adb_targets:
             return [(t, "") for t in self.config.adb_targets]
-        discovered = discover_online_adb_targets()
+        res = discover_lan_adb_devices(
+            interface=self.active_interface,
+            ports=self.config.adb_ports,
+            active_probe=self.config.adb_discover,
+            skip_if_already_online=True,
+        )
+        if res.newly_connected:
+            self.startup_notes.append(
+                f"Auto-discovered and connected ADB phone(s) on {res.probed_subnet or 'LAN'}: {', '.join(res.newly_connected)}"
+            )
+        discovered = res.online_devices
         if not discovered:
             return []
         if len(discovered) > 1 and not self.config.adb_all:
@@ -140,6 +151,106 @@ class MonitoringRuntime:
             )
             return [discovered[0]]
         return discovered
+
+    def attach_phone_target(
+        self,
+        serial: str,
+        model: str = "",
+        *,
+        start_immediately: bool = True,
+    ) -> dict[str, Any] | None:
+        """Hot-attach an Android ADB phone into a running MonitoringRuntime without restarting."""
+        with self._lock:
+            if serial in self._adb_targets_used:
+                return None
+            existing_phone_ids = [s.sensor_id for s in self.sensors if s.sensor_id.startswith("phone")]
+            sid = "phone" if not existing_phone_ids else f"phone_{len(existing_phone_ids) + 1}"
+            self._adb_targets_used.append(serial)
+
+        gateway_ip = (
+            (self.network_card.gateway_ip or detect_gateway_ip(self.active_interface))
+            if (self.config.enable_ping and self.active_interface)
+            else None
+        )
+        hw = inspect_phone_hardware(serial)
+        if not hw.model and model:
+            hw.model = model
+
+        sensor = AndroidAdbSensor(
+            adb_target=serial,
+            interval_s=max(0.25, self.config.interval_s),
+            stop_event=self.stop_event,
+            gateway_ip=gateway_ip,
+            model_hint=hw.model or model,
+            profile=ANDROID_ADB_PROFILE,
+            sensor_id=sid,
+        )
+        prof = sensor.profile.with_overrides(
+            delta_enter=self.config.delta_enter,
+            std_enter=self.config.std_enter,
+        )
+        det = AdaptiveMotionDetector(
+            sensor_id=sensor.sensor_id,
+            label=sensor.label,
+            kind=sensor.kind,
+            profile=prof,
+        )
+
+        with self._lock:
+            self.phone_hardware[sid] = hw
+            self.sensor_stickers[sid] = [s.to_dict() for s in hw.stickers]
+            self.sensors.append(sensor)
+            self.fusion.register(det)
+            self._last_sample_ts[sid] = 0.0
+            if self.effective_mode == "laptop":
+                self.effective_mode = "hybrid"
+            self.logger.update_sensors([s.sensor_id for s in self.sensors])
+            subscribers = list(self._subscribers)
+            topo_payload = {
+                "mode": self.effective_mode,
+                "sensor_stickers": dict(self.sensor_stickers),
+                "phones": {k: v.to_dict() for k, v in self.phone_hardware.items()},
+                "attached_sensor_id": sid,
+                "attached_label": sensor.label,
+            }
+
+        if start_immediately:
+            sensor.start()
+
+        self._broadcast({"_event": "topology", "data": topo_payload}, subscribers)
+        return {
+            "sensor_id": sid,
+            "serial": serial,
+            "label": sensor.label,
+            "model": hw.model or model,
+        }
+
+    def discover_and_attach_phones(self, *, active_probe: bool = True) -> dict[str, Any]:
+        """Scan LAN for ADB phones and hot-attach any newly found device(s) live."""
+        res = discover_lan_adb_devices(
+            interface=self.active_interface,
+            ports=self.config.adb_ports,
+            active_probe=active_probe,
+            skip_if_already_online=False,
+        )
+        attached: list[dict[str, Any]] = []
+        for serial, model in res.online_devices:
+            if not self.config.adb_all and self._adb_targets_used:
+                break
+            info = self.attach_phone_target(serial, model, start_immediately=True)
+            if info is not None:
+                attached.append(info)
+
+        return {
+            "probed_subnet": res.probed_subnet,
+            "newly_connected": list(res.newly_connected),
+            "attached": attached,
+            "mode": self.effective_mode,
+            "adb_devices": [
+                {"serial": s, "model": m, "transport": "tcp" if ":" in s else "usb"}
+                for s, m in res.online_devices
+            ],
+        }
 
     def _init_live_sensors(self) -> None:
         # Inspect local Wi-Fi card for hardware stickers & LAN dashboard hints
