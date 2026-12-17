@@ -4,6 +4,14 @@ All notable changes to **Sniff Sniff** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-17
+
+### Added
+- **Fast LAN ADB Auto-Discovery (`adb_discover.py` & `./sniff find-phone`):** 3-stage pipeline checking online USB/TCP ADB devices, `adb mdns services`, and a 64-worker parallel `/24` TCP:5555 probe with automatic `adb connect` (opt-out via `--no-adb-discover`).
+- **Live Zero-Restart Phone Hot-Attach:** Click **Scan LAN & Attach Phone** inside the Phone Access modal (`POST /api/adb/discover`) to discover, connect, and attach a phone directly into the running dashboard and RF Link Map (with clean CSV schema part-file rolling and SSE `topology` events).
+- **Unconnected Multi-AP Signal Watcher (`ap_watcher.py`):** Toggle **Watch** on up to 8 neighboring Wi-Fi routers in the Nearby APs table (`GET/POST /api/watchlist`, SSE `watchlist` events) to track multi-directional RF shifts without root or disconnecting your internet.
+- **Passive 802.11 Radiotap Beacon Sniffer (`sudo ./sniff monitor --channel <N>`):** Pure-Python raw `AF_PACKET` Radiotap + 802.11 Beacon/Probe Response parser capturing ~10 Hz passive RSSI per router on any channel with guaranteed managed-mode restoration via `MonitorInterfaceGuard`.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added

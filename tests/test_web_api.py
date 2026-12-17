@@ -159,6 +159,30 @@ class TestWebDashboardApi(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("aps", json.loads(text))
 
+        # Watchlist add / list / remove / invalid BSSID
+        status, text = self._request(
+            "POST",
+            "/api/watchlist",
+            {"action": "add", "bssid": "ec:a2:a0:13:e8:a9", "ssid": "NeighborNet"},
+        )
+        self.assertEqual(status, 200)
+        wl = json.loads(text)["watchlist"]
+        self.assertEqual(len(wl), 1)
+        self.assertEqual(wl[0]["bssid"], "ec:a2:a0:13:e8:a9")
+
+        status, text = self._request("GET", "/api/watchlist")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(json.loads(text)["watchlist"]), 1)
+
+        bad_status, _ = self._request(
+            "POST", "/api/watchlist", {"action": "add", "bssid": "not-a-mac"}
+        )
+        self.assertEqual(bad_status, 400)
+
+        status, text = self._request("POST", "/api/watchlist", {"action": "clear"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(text)["watchlist"], [])
+
     def test_config_update_and_validation(self) -> None:
         status, text = self._request("POST", "/api/config", {"delta_enter": 3.5, "std_enter": 1.6})
         self.assertEqual(status, 200)

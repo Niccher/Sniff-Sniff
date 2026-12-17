@@ -22,8 +22,14 @@ Clone the repository and run `./sniff` (or `python3 sniff`) directly:
 # Hardware, ADB, LAN IP, and firewall readiness check
 ./sniff doctor
 
+# Scan your LAN /24 subnet for TCP ADB phones and auto-connect
+./sniff find-phone
+
 # Scan nearby 2.4/5 GHz Wi-Fi access points
 ./sniff scan
+
+# (Optional Linux sudo lab mode) Passive ~10 Hz 802.11 Radiotap beacon sniffer on Channel 7
+sudo ./sniff monitor --channel 7
 
 # Terminal-only ANSI sparkline monitor
 ./sniff cli --mode auto

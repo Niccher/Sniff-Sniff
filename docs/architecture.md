@@ -48,6 +48,9 @@ CsvReplaySensor     ──┘          │                                      
 | `GET /api/events` | Server-Sent Events stream emitting `init`, `tick`, and `marker` events plus `: keepalive` heartbeats. |
 | `GET /api/network?sweep=0\|1` | Local NIC telemetry, connected ADB devices, and LAN neighbor table (`sweep=1` runs a polite `/24` ARP probe). |
 | `GET /api/scan` | On-demand nearby Wi-Fi AP scan from laptop and connected ADB phone(s) with co-channel flags. |
+| `POST /api/adb/discover` | Runs 3-stage LAN ADB discovery and hot-attaches newly found phone(s) live via SSE `topology`. |
+| `GET /api/watchlist` | Returns watched unconnected neighboring APs and their live RSSI/baseline/state. |
+| `POST /api/watchlist` | Adds, removes, or clears watched unconnected BSSIDs (`{"action": "add\|remove\|clear", ...}`). |
 | `POST /api/recalibrate` | Resets all sensor rolling baselines to `CALIBRATING`. |
 | `POST /api/config` | Live-updates `delta_enter` (`0.5–20.0`) and `std_enter` (`0.2–10.0`). |
 | `POST /api/marker` | Drops a named experiment bookmark (`{"note": "..."}`) onto the live chart and event feed. |
