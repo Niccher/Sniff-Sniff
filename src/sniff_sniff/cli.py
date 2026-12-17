@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import signal
 import sys
 import time
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
 from sniff_sniff import __version__
 from sniff_sniff.config import AppConfig, RunMode
 from sniff_sniff.doctor import format_doctor_report, run_doctor
 from sniff_sniff.dsp.fusion import RoomSnapshot
+from sniff_sniff.logging_utils import configure_logging, should_use_color
 from sniff_sniff.runtime import MonitoringRuntime
 from sniff_sniff.sensors.adb_discover import discover_lan_adb_devices, parse_port_list
 from sniff_sniff.sensors.android_adb import discover_online_adb_targets
@@ -66,6 +69,11 @@ def _color_state(state: str, use_color: bool) -> str:
     return f"{ANSI_DIM}{padded}{ANSI_RESET}"
 
 
+def _intensity_bar(intensity: int, width: int = 12) -> str:
+    filled = max(0, min(width, int(round((intensity / 100.0) * width))))
+    return f"[{'█' * filled}{'░' * (width - filled)}] {intensity:3d}%"
+
+
 def _render_terminal_frame(
     runtime: MonitoringRuntime,
     snap: RoomSnapshot,
@@ -77,21 +85,22 @@ def _render_terminal_frame(
     if clear_screen:
         lines.append("\033[2J\033[H")
 
+    wall = datetime.now().strftime("%H:%M:%S")
     log_name = runtime.logger.current_path.name if runtime.logger.current_path else "off"
     header = (
-        f"Sniff Sniff [{runtime.effective_mode.upper()}]  |  "
-        f"elapsed: {snap.elapsed_s:5.1f}s  |  room: {snap.room_state} ({snap.intensity}%)  |  log: {log_name}"
+        f"{wall}  Sniff Sniff [{runtime.effective_mode.upper()}]  |  "
+        f"elapsed: {snap.elapsed_s:5.1f}s  |  {_intensity_bar(snap.intensity)}  |  log: {log_name}"
     )
     lines.append(f"{ANSI_BOLD}{ANSI_CYAN}{header}{ANSI_RESET}" if use_color else header)
-    lines.append("=" * 88)
+    lines.append("=" * 92)
     lines.append(
         f"{'Sensor':<22} {'RSSI':>8} {'Base':>8} {'Delta':>7} {'Jitter':>7}  {'State':<11}  Trend"
     )
-    lines.append("-" * 88)
+    lines.append("-" * 92)
 
     for det in runtime.fusion.detectors:
         s = det.snapshot
-        spark = _make_sparkline(list(s.history), width=20)
+        spark = _make_sparkline(list(s.history), width=22)
         lines.append(
             f"{s.label[:22]:<22} "
             f"{_fmt(s.rssi, 'dB'):>8} "
@@ -103,53 +112,92 @@ def _render_terminal_frame(
         if s.error:
             lines.append(f"  └─ {s.error}")
 
-    lines.append("-" * 88)
+    lines.append("-" * 92)
     if snap.active_motion_paths:
-        banner = f">>> MOTION DETECTED: {', '.join(snap.active_motion_paths)} <<<"
+        banner = f">>> [MOTION!] DETECTED: {', '.join(snap.active_motion_paths)} <<<"
         lines.append(f"{ANSI_BOLD}{ANSI_RED}{banner}{ANSI_RESET}" if use_color else banner)
     elif snap.room_state == "CALIBRATING":
-        lines.append("Calibrating resting baseline… keep still for a few seconds.")
+        lines.append("[CALIBRATING] Learning resting baseline… keep still for a few seconds.")
     else:
-        lines.append("Room STILL. Walk between your router and a receiver to test.")
+        lines.append("[STILL] Room appears calm. Walk between your router and receiver to test.")
+
+    recent_events = runtime.fusion.events[-4:]
+    if recent_events:
+        lines.append("-" * 92)
+        lines.append("Recent Events:")
+        for ev in recent_events:
+            t_short = ev.timestamp.split("T")[-1]
+            tag = f"[{ev.kind}]"
+            if use_color and ev.kind == "MOTION_START":
+                tag = f"{ANSI_BOLD}{ANSI_RED}{tag}{ANSI_RESET}"
+            elif use_color and ev.kind == "MOTION_END":
+                tag = f"{ANSI_GREEN}{tag}{ANSI_RESET}"
+            elif use_color:
+                tag = f"{ANSI_CYAN}{tag}{ANSI_RESET}"
+            lines.append(f"  {t_short} {tag} {ev.message}")
+
     lines.append("Press Ctrl+C to stop.")
     return "\n".join(lines)
 
 
-def _format_plain_line(snap: RoomSnapshot) -> str:
-    parts = [f"[{snap.elapsed_s:5.1f}s] Room={snap.room_state:<17}"]
+def _format_plain_line(snap: RoomSnapshot, *, use_color: bool = False) -> str:
+    wall = datetime.now().strftime("%H:%M:%S")
+    room_badge = f"[{snap.room_state:<17}]"
+    if use_color:
+        if "MOTION" in snap.room_state:
+            room_badge = f"{ANSI_BOLD}{ANSI_RED}{room_badge}{ANSI_RESET}"
+        elif snap.room_state == "STILL":
+            room_badge = f"{ANSI_GREEN}{room_badge}{ANSI_RESET}"
+        elif snap.room_state == "CALIBRATING":
+            room_badge = f"{ANSI_YELLOW}{room_badge}{ANSI_RESET}"
+    parts = [f"{wall} (+{snap.elapsed_s:5.1f}s) {room_badge}"]
     for s in snap.sensors:
         parts.append(
             f"{s['sensor_id']}: {_fmt(s['rssi'], 'dB')} "
-            f"(base {_fmt(s['baseline'])}, Δ{_fmt(s['delta'])}, σ{_fmt(s['std'])}) {s['state']:<11}"
+            f"(base {_fmt(s['baseline'])}, Δ{_fmt(s['delta'])}, σ{_fmt(s['std'])}) {_color_state(str(s['state']), use_color)}"
         )
     return " | ".join(parts)
 
 
-def _run_terminal_loop(runtime: MonitoringRuntime, *, duration_s: float, no_clear: bool) -> int:
+def _run_terminal_loop(
+    runtime: MonitoringRuntime,
+    *,
+    duration_s: float,
+    no_clear: bool,
+    json_lines: bool = False,
+) -> int:
     def _on_sig(_sig: int, _frame: object) -> None:
         runtime.stop_event.set()
 
     signal.signal(signal.SIGINT, _on_sig)
     signal.signal(signal.SIGTERM, _on_sig)
 
+    use_color = should_use_color(
+        sys.stdout,
+        no_color=runtime.config.no_color,
+        force_color=runtime.config.force_color,
+    )
+
     for note in runtime.startup_notes:
-        print(f"[info] {note}")
+        print(f"[INFO] {note}")
 
     is_tty = sys.stdout.isatty()
-    clear_screen = is_tty and not no_clear
+    clear_screen = is_tty and not no_clear and not json_lines
     runtime.start_sensors()
     start = time.time()
 
     try:
         while not runtime.stop_event.is_set():
             snap = runtime.tick()
-            if clear_screen:
+            if json_lines:
+                print(json.dumps(snap.to_dict()), flush=True)
+            elif clear_screen:
                 print(
-                    _render_terminal_frame(runtime, snap, use_color=True, clear_screen=True),
+                    _render_terminal_frame(runtime, snap, use_color=use_color, clear_screen=True),
                     flush=True,
                 )
             else:
-                print(_format_plain_line(snap), flush=True)
+                print(_format_plain_line(snap, use_color=use_color), flush=True)
 
             if duration_s > 0 and snap.elapsed_s >= duration_s:
                 break
@@ -159,17 +207,18 @@ def _run_terminal_loop(runtime: MonitoringRuntime, *, duration_s: float, no_clea
     finally:
         runtime.stop()
 
-    print("\n--- Session Summary ---")
-    print(f"Mode:     {runtime.effective_mode}")
-    print(f"Duration: {time.time() - start:.1f}s")
-    for det in runtime.fusion.detectors:
-        s = det.snapshot
-        print(
-            f"  {s.label}: {s.samples_seen} samples, "
-            f"{s.motion_count} motion triggers, {s.recalibrated_count} auto-recalibrations"
-        )
-    if runtime.logger.current_path:
-        print(f"CSV log:  {runtime.logger.current_path}")
+    if not json_lines:
+        print("\n--- Session Summary ---")
+        print(f"Mode:     {runtime.effective_mode}")
+        print(f"Duration: {time.time() - start:.1f}s")
+        for det in runtime.fusion.detectors:
+            s = det.snapshot
+            print(
+                f"  {s.label}: {s.samples_seen} samples, "
+                f"{s.motion_count} motion triggers, {s.recalibrated_count} auto-recalibrations"
+            )
+        if runtime.logger.current_path:
+            print(f"CSV log:  {runtime.logger.current_path}")
     return 0
 
 
@@ -212,10 +261,27 @@ def _add_common_sensor_args(parser: argparse.ArgumentParser) -> None:
         default=15.0,
         help="Minimum seconds between desktop/webhook alerts (default: 15.0)",
     )
+    parser.add_argument(
+        "--log-level",
+        choices=("debug", "info", "warning", "error"),
+        default="info",
+        help="Application log verbosity (default: info)",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="Shortcut for --log-level debug")
+    parser.add_argument("-q", "--quiet", action="store_true", help="Shortcut for --log-level warning")
+    parser.add_argument("--log-json", action="store_true", help="Emit structured JSON Lines (JSONL) logs")
+    parser.add_argument("--log-http", action="store_true", help="Log incoming HTTP/SSE requests")
+    parser.add_argument("--no-color", action="store_true", help="Disable ANSI terminal colors (also honors NO_COLOR)")
+    parser.add_argument("--force-color", action="store_true", help="Force ANSI terminal colors even when piped")
 
 
 def _config_from_args(args: argparse.Namespace) -> AppConfig:
     mode: RunMode = args.mode
+    log_level = str(getattr(args, "log_level", "info"))
+    if getattr(args, "verbose", False):
+        log_level = "debug"
+    elif getattr(args, "quiet", False):
+        log_level = "warning"
     return AppConfig(
         mode=mode,
         interface=args.interface,
@@ -237,6 +303,13 @@ def _config_from_args(args: argparse.Namespace) -> AppConfig:
         notify_desktop=bool(getattr(args, "notify", False)),
         webhook_url=getattr(args, "webhook", None),
         alert_cooldown_s=float(getattr(args, "alert_cooldown", 15.0)),
+        log_level=log_level,
+        log_json=bool(getattr(args, "log_json", False)),
+        log_http=bool(getattr(args, "log_http", False)),
+        no_color=bool(getattr(args, "no_color", False)),
+        force_color=bool(getattr(args, "force_color", False)),
+        esp32_udp_port=getattr(args, "esp32_udp", None),
+        esp32_serial=getattr(args, "esp32_serial", None),
     )
 
 
@@ -400,6 +473,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run_terminal_loop(runtime, duration_s=0.0, no_clear=args.no_clear)
 
         cfg = _config_from_args(args)
+        configure_logging(
+            level=cfg.log_level,
+            log_dir=cfg.log_dir,
+            enable_file=cfg.enable_logging and args.command == "run",
+            json_output=cfg.log_json,
+            no_color=cfg.no_color,
+            force_color=cfg.force_color,
+        )
         runtime = MonitoringRuntime(cfg)
 
         if args.command == "run":
@@ -408,7 +489,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.command == "cli":
-            return _run_terminal_loop(runtime, duration_s=cfg.duration_s, no_clear=cfg.no_clear)
+            return _run_terminal_loop(
+                runtime,
+                duration_s=cfg.duration_s,
+                no_clear=cfg.no_clear,
+                json_lines=cfg.log_json,
+            )
 
     except (RuntimeError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

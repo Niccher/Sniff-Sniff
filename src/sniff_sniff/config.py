@@ -121,6 +121,13 @@ class AppConfig:
     notify_desktop: bool = False
     webhook_url: str | None = None
     alert_cooldown_s: float = 15.0
+    log_level: str = "info"
+    log_json: bool = False
+    log_http: bool = False
+    no_color: bool = False
+    force_color: bool = False
+    esp32_udp_port: int | None = None
+    esp32_serial: str | None = None
 
     def resolve_bind_host(self) -> str:
         """Bind loopback in standalone laptop mode unless --lan, hybrid, or phone mode is active."""

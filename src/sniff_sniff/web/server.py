@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from sniff_sniff.logging_utils import get_logger, get_ring_buffer
 from sniff_sniff.runtime import MonitoringRuntime
 from sniff_sniff.storage.logger import list_sessions, load_session_series, resolve_safe_session_path
 from sniff_sniff.versioning import get_build_info
@@ -46,7 +47,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     server: SniffHttpServer
 
     def log_message(self, format: str, *args: object) -> None:
-        # Suppress noisy per-request stderr logs while keeping server output clean
+        if self.server.runtime.config.log_http:
+            get_logger("http").info("%s - %s", self.address_string(), format % args)
         return
 
     def _send_html(self, content: str, status: int = HTTPStatus.OK) -> None:
@@ -213,6 +215,14 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/watchlist":
             self._send_json({"watchlist": self.server.runtime.ap_watcher.list_items()})
             return
+        if path == "/api/logs":
+            lvl = query.get("level", ["ALL"])[0]
+            try:
+                limit = int(query.get("limit", ["120"])[0])
+            except ValueError:
+                limit = 120
+            self._send_json({"logs": get_ring_buffer().get_entries(level=lvl, limit=limit)})
+            return
         if path == "/api/sessions":
             sessions = [s.to_dict() for s in list_sessions(self.server.runtime.config.log_dir)]
             self._send_json({"sessions": sessions})
@@ -372,25 +382,29 @@ def serve_dashboard(
     runtime.start_background_loop()
     build = get_build_info()
     verdict = runtime.network_card.verdict
+    log = get_logger("server")
 
-    print(
-        f"Sniff Sniff v{build.version} ({build.commit_hash}) — Wi-Fi Sensing Dashboard [{runtime.effective_mode.upper()} mode]"
+    log.info(
+        "Sniff Sniff v%s (%s) started [%s mode]",
+        build.version,
+        build.commit_hash,
+        runtime.effective_mode.upper(),
     )
     if actual_port != port:
-        print(f"  Port note:  Port {port} was busy; automatically bound to {actual_port}")
+        log.warning("Port %d was busy; automatically bound to %d", port, actual_port)
     if verdict:
-        print(f"  Chipset:    [{verdict.badge_text}] {verdict.headline}")
-    print(f"  Local URL:  http://127.0.0.1:{actual_port}")
+        log.info("Chipset: [%s] %s", verdict.badge_text, verdict.headline)
+    log.info("Local URL:  http://127.0.0.1:%d", actual_port)
     if host == "0.0.0.0" and runtime.lan_ip:
-        print(f"  Phone URL:  http://{runtime.lan_ip}:{actual_port}")
+        log.info("Phone URL:  http://%s:%d", runtime.lan_ip, actual_port)
     elif host != "127.0.0.1":
-        print(f"  Bind URL:   http://{host}:{actual_port}")
-    print(f"  Docs URL:   http://127.0.0.1:{actual_port}/docs")
+        log.info("Bind URL:   http://%s:%d", host, actual_port)
+    log.info("Docs URL:   http://127.0.0.1:%d/docs", actual_port)
     if runtime.logger.current_path:
-        print(f"  CSV Log:    {runtime.logger.current_path}")
+        log.info("CSV Log:    %s", runtime.logger.current_path)
     for note in runtime.startup_notes:
-        print(f"  Note:       {note}")
-    print("Press Ctrl+C to stop.")
+        log.warning("%s", note)
+    log.info("Press Ctrl+C to stop.")
 
     if open_browser:
         import webbrowser

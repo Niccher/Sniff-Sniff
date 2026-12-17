@@ -14,6 +14,7 @@ from sniff_sniff.config import ANDROID_ADB_PROFILE, AppConfig, LAPTOP_PROFILE
 from sniff_sniff.doctor import detect_lan_ip, discover_wireless_interfaces
 from sniff_sniff.dsp.detector import AdaptiveMotionDetector
 from sniff_sniff.dsp.fusion import MotionEvent, RoomFusionEngine, RoomSnapshot
+from sniff_sniff.logging_utils import get_logger, log_motion
 from sniff_sniff.network_info import (
     NetworkCardInfo,
     PhoneHardwareInfo,
@@ -224,6 +225,7 @@ class MonitoringRuntime:
             sensor.start()
 
         self._broadcast({"_event": "topology", "data": topo_payload}, subscribers)
+        get_logger("runtime").info("Hot-attached %s (%s) -> mode=%s", sensor.label, serial, self.effective_mode)
         return {
             "sensor_id": sid,
             "serial": serial,
@@ -395,7 +397,12 @@ class MonitoringRuntime:
                     if ev is not None:
                         latest_event = ev
                         if ev.kind == "MOTION_START":
+                            log_motion(get_logger("fusion"), ev.message)
                             self.notifier.notify(ev, now=now)
+                        elif ev.kind == "BSSID_ROAM":
+                            get_logger("fusion").warning("%s", ev.message)
+                        else:
+                            get_logger("fusion").info("%s", ev.message)
                 else:
                     self.fusion.mark_health(sensor.sensor_id, now, online=online, error=err)
 
