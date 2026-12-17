@@ -10,18 +10,26 @@ from pathlib import Path
 from typing import Any
 
 from sniff_sniff.config import ANDROID_ADB_PROFILE, AppConfig, LAPTOP_PROFILE
-from sniff_sniff.doctor import detect_lan_ip
+from sniff_sniff.doctor import detect_lan_ip, discover_wireless_interfaces
 from sniff_sniff.dsp.detector import AdaptiveMotionDetector
 from sniff_sniff.dsp.fusion import MotionEvent, RoomFusionEngine, RoomSnapshot
+from sniff_sniff.network_info import (
+    NetworkCardInfo,
+    PhoneHardwareInfo,
+    discover_lan_devices,
+    inspect_network_card,
+    inspect_phone_hardware,
+)
 from sniff_sniff.sensors.android_adb import AndroidAdbSensor, discover_online_adb_targets
 from sniff_sniff.sensors.base import BaseSensor
 from sniff_sniff.sensors.laptop import LaptopWifiSensor, detect_gateway_ip
 from sniff_sniff.sensors.replay import CsvReplaySensor, detect_csv_sensor_columns
+from sniff_sniff.sensors.scanner import scan_android_aps, scan_laptop_aps
 from sniff_sniff.storage.logger import SessionLogger
 
 
 class MonitoringRuntime:
-    """Orchestrates sensors, DSP detectors, room fusion, CSV logging, and SSE subscribers."""
+    """Orchestrates sensors, DSP detectors, hardware inventory, logging, and SSE subscribers."""
 
     def __init__(
         self,
@@ -34,20 +42,28 @@ class MonitoringRuntime:
     ) -> None:
         self.config = config
         self.stop_event = threading.Event()
-        self.fusion = RoomFusionEngine(max_events=150)
+        self.fusion = RoomFusionEngine(max_events=200)
         self.sensors: list[BaseSensor] = []
         self.effective_mode: str = config.mode
         self.startup_notes: list[str] = []
         self.lan_ip: str | None = None
+        self.active_interface: str | None = config.interface
+        self.network_card: NetworkCardInfo = NetworkCardInfo()
+        self.phone_hardware: dict[str, PhoneHardwareInfo] = {}
+        self.sensor_stickers: dict[str, list[dict[str, str]]] = {}
 
         self._lock = threading.Lock()
-        self._history: deque[dict[str, Any]] = deque(maxlen=240)
+        self._history: deque[dict[str, Any]] = deque(maxlen=300)
+        self._markers: deque[dict[str, Any]] = deque(maxlen=100)
         self._subscribers: set[queue.Queue[dict[str, Any]]] = set()
         self._last_sample_ts: dict[str, float] = {}
         self._latest_snapshot: RoomSnapshot | None = None
         self._start_time = 0.0
         self._loop_thread: threading.Thread | None = None
         self._replay_sensors: list[CsvReplaySensor] = []
+        self._cached_lan_devices: list[dict[str, Any]] = []
+        self._cached_aps: list[dict[str, Any]] = []
+        self._adb_targets_used: list[str] = []
 
         if sensors is not None:
             self.sensors = list(sensors)
@@ -96,41 +112,65 @@ class MonitoringRuntime:
             )
             self.sensors.append(rs)
             self._replay_sensors.append(rs)
+            self.sensor_stickers[sid] = [
+                {
+                    "text": "CSV Replay",
+                    "icon": "bi-play-circle",
+                    "variant": "info",
+                    "tooltip": f"Replaying recorded trace from {csv_path.name}",
+                }
+            ]
+
+    def _resolve_adb_targets(self) -> list[tuple[str, str]]:
+        if self.config.adb_targets:
+            return [(t, "") for t in self.config.adb_targets]
+        discovered = discover_online_adb_targets()
+        if not discovered:
+            return []
+        if len(discovered) > 1 and not self.config.adb_all:
+            self.startup_notes.append(
+                f"Multiple ADB devices found; using {discovered[0][0]}. Pass --adb-all to attach all."
+            )
+            return [discovered[0]]
+        return discovered
 
     def _init_live_sensors(self) -> None:
-        laptop_sensor = LaptopWifiSensor(
-            interface=self.config.interface,
-            interval_s=self.config.interval_s,
-            stop_event=self.stop_event,
-            enable_ping=self.config.enable_ping,
-            profile=LAPTOP_PROFILE,
-            sensor_id="laptop",
+        # Inspect local Wi-Fi card for hardware stickers & LAN dashboard hints
+        if not self.active_interface:
+            ifaces = discover_wireless_interfaces()
+            self.active_interface = ifaces[0] if ifaces else None
+
+        self.network_card = inspect_network_card(self.active_interface)
+        self.lan_ip = self.network_card.ipv4 or detect_lan_ip(self.active_interface)[0]
+        gateway_ip = (
+            (self.network_card.gateway_ip or detect_gateway_ip(self.active_interface))
+            if (self.config.enable_ping and self.active_interface)
+            else None
         )
-        self.sensors.append(laptop_sensor)
-        self.lan_ip, _ = detect_lan_ip(laptop_sensor.interface)
-        gateway_ip = detect_gateway_ip(laptop_sensor.interface) if self.config.enable_ping else None
+
+        # Standalone phone-only mode skips the laptop Wi-Fi receiver
+        if self.config.mode != "phone":
+            laptop_sensor = LaptopWifiSensor(
+                interface=self.active_interface,
+                interval_s=self.config.interval_s,
+                stop_event=self.stop_event,
+                enable_ping=self.config.enable_ping,
+                profile=LAPTOP_PROFILE,
+                sensor_id="laptop",
+            )
+            self.active_interface = laptop_sensor.interface
+            self.sensors.append(laptop_sensor)
+            self.sensor_stickers["laptop"] = [s.to_dict() for s in self.network_card.stickers]
 
         if self.config.mode == "laptop":
             self.effective_mode = "laptop"
             return
 
-        # Resolve ADB targets for `auto` or `hybrid`
-        targets: list[tuple[str, str]] = []
-        if self.config.adb_targets:
-            targets = [(t, "") for t in self.config.adb_targets]
-        else:
-            discovered = discover_online_adb_targets()
-            if discovered:
-                targets = discovered if self.config.adb_all else [discovered[0]]
-                if len(discovered) > 1 and not self.config.adb_all:
-                    self.startup_notes.append(
-                        f"Multiple ADB devices found; using {discovered[0][0]}. Pass --adb-all to use all."
-                    )
-
+        targets = self._resolve_adb_targets()
         if not targets:
-            if self.config.mode == "hybrid":
+            if self.config.mode in ("hybrid", "phone"):
                 raise RuntimeError(
-                    "Hybrid mode requires at least one connected ADB device. "
+                    f"{self.config.mode.capitalize()} mode requires at least one connected ADB device. "
                     "Connect a phone or pass --adb-target <serial>, or use --mode laptop / --mode auto."
                 )
             self.effective_mode = "laptop"
@@ -139,16 +179,22 @@ class MonitoringRuntime:
             )
             return
 
-        self.effective_mode = "hybrid"
+        self.effective_mode = "phone" if self.config.mode == "phone" else "hybrid"
         for idx, (serial, model) in enumerate(targets):
             sid = "phone" if len(targets) == 1 else f"phone_{idx + 1}"
+            self._adb_targets_used.append(serial)
+            hw = inspect_phone_hardware(serial)
+            if not hw.model and model:
+                hw.model = model
+            self.phone_hardware[sid] = hw
+            self.sensor_stickers[sid] = [s.to_dict() for s in hw.stickers]
             self.sensors.append(
                 AndroidAdbSensor(
                     adb_target=serial,
                     interval_s=max(0.25, self.config.interval_s),
                     stop_event=self.stop_event,
                     gateway_ip=gateway_ip,
-                    model_hint=model,
+                    model_hint=hw.model or model,
                     profile=ANDROID_ADB_PROFILE,
                     sensor_id=sid,
                 )
@@ -172,6 +218,18 @@ class MonitoringRuntime:
                 break
             self.stop_event.wait(self.config.interval_s)
 
+    def _broadcast(self, payload: dict[str, Any], subscribers: list[queue.Queue[dict[str, Any]]]) -> None:
+        for sub_q in subscribers:
+            if sub_q.full():
+                try:
+                    sub_q.get_nowait()
+                except queue.Empty:
+                    pass
+            try:
+                sub_q.put_nowait(payload)
+            except queue.Full:
+                pass
+
     def tick(self) -> RoomSnapshot:
         """Sample all active sensors once, update DSP + fusion, log CSV, and notify SSE clients."""
         now = time.time()
@@ -193,6 +251,9 @@ class MonitoringRuntime:
                         bssid=sample.bssid,
                         ssid=sample.ssid,
                         freq_mhz=sample.freq_mhz,
+                        tx_mbps=sample.tx_mbps,
+                        rx_mbps=sample.rx_mbps,
+                        tx_retries=sample.tx_retries,
                     )
                     if ev is not None:
                         latest_event = ev
@@ -202,22 +263,47 @@ class MonitoringRuntime:
             snapshot = self.fusion.build_snapshot(elapsed, latest_event=latest_event)
             self._latest_snapshot = snapshot
             payload = snapshot.to_dict()
+            payload["kpis"] = self._compute_kpis_locked(elapsed)
             self._history.append(payload)
             self.logger.write(snapshot)
             subscribers = list(self._subscribers)
 
-        for sub_q in subscribers:
-            if sub_q.full():
-                try:
-                    sub_q.get_nowait()
-                except queue.Empty:
-                    pass
-            try:
-                sub_q.put_nowait(payload)
-            except queue.Full:
-                pass
-
+        self._broadcast({"_event": "tick", "data": payload}, subscribers)
         return snapshot
+
+    def _compute_kpis_locked(self, elapsed_s: float) -> dict[str, Any]:
+        detectors = self.fusion.detectors
+        total_triggers = sum(d.snapshot.motion_count for d in detectors)
+        total_samples = sum(d.snapshot.samples_seen for d in detectors)
+        motion_samples = sum(d.snapshot.motion_samples for d in detectors)
+        active_pct = round((motion_samples / total_samples) * 100.0, 1) if total_samples > 0 else 0.0
+        peak_delta = round(max((d.snapshot.max_delta for d in detectors), default=0.0), 1)
+        avgs = [d.snapshot.avg_rssi for d in detectors if d.snapshot.avg_rssi is not None]
+        avg_floor = round(sum(avgs) / len(avgs), 1) if avgs else None
+        return {
+            "uptime_s": round(elapsed_s, 1),
+            "total_motion_events": total_triggers,
+            "active_time_pct": active_pct,
+            "peak_delta_db": peak_delta,
+            "avg_signal_dbm": avg_floor,
+        }
+
+    def add_marker(self, note: str) -> dict[str, Any]:
+        """Insert a user experiment marker onto the live chart and event log."""
+        now = time.time()
+        elapsed = 0.0 if self._start_time == 0.0 else (now - self._start_time)
+        with self._lock:
+            ev = self.fusion.record_marker(note, elapsed)
+            marker = {
+                "timestamp": ev.timestamp,
+                "elapsed_s": round(elapsed, 2),
+                "note": note.strip() or "Experiment marker",
+                "event": ev.to_dict(),
+            }
+            self._markers.append(marker)
+            subscribers = list(self._subscribers)
+        self._broadcast({"_event": "marker", "data": marker}, subscribers)
+        return marker
 
     def recalibrate(self) -> None:
         with self._lock:
@@ -232,8 +318,67 @@ class MonitoringRuntime:
         with self._lock:
             return self.fusion.update_thresholds_all(delta_enter=delta_enter, std_enter=std_enter)
 
+    def refresh_network_inventory(self, *, active_sweep: bool = False) -> dict[str, Any]:
+        """Refresh local NIC metrics, phone hardware specs, and LAN neighbor table."""
+        card = inspect_network_card(self.active_interface)
+        phone_ips = {
+            hw.ip_address for hw in self.phone_hardware.values() if hw.ip_address
+        }
+        devices = discover_lan_devices(
+            self.active_interface,
+            active_sweep=active_sweep,
+            phone_ips=phone_ips,
+        )
+        lan_dicts = [d.to_dict() for d in devices]
+        with self._lock:
+            self.network_card = card
+            if "laptop" in self.sensor_stickers:
+                self.sensor_stickers["laptop"] = [s.to_dict() for s in card.stickers]
+            self._cached_lan_devices = lan_dicts
+            phones = {sid: hw.to_dict() for sid, hw in self.phone_hardware.items()}
+        return {
+            "network_card": card.to_dict(),
+            "phones": phones,
+            "adb_devices": [
+                {"serial": s, "model": m, "transport": "tcp" if ":" in s else "usb"}
+                for s, m in discover_online_adb_targets()
+            ],
+            "lan_devices": lan_dicts,
+        }
+
+    def scan_nearby_aps(self) -> list[dict[str, Any]]:
+        """Trigger an on-demand nearby Wi-Fi AP scan from laptop and/or connected phone."""
+        aps = []
+        if self.effective_mode != "replay":
+            aps.extend(scan_laptop_aps(self.active_interface, rescan=True))
+            for serial in self._adb_targets_used:
+                aps.extend(scan_android_aps(serial, trigger_scan=True))
+        # Deduplicate by (source, bssid) and annotate co-channel overlap with current frequency
+        active_freq = self.network_card.freq_mhz
+        rows: list[dict[str, Any]] = []
+        seen: set[tuple[str, str]] = set()
+        for ap in sorted(aps, key=lambda item: item.rssi_dbm, reverse=True):
+            key = (ap.source, ap.bssid)
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append(
+                {
+                    "source": ap.source,
+                    "bssid": ap.bssid,
+                    "ssid": ap.ssid,
+                    "freq_mhz": ap.freq_mhz,
+                    "rssi_dbm": ap.rssi_dbm,
+                    "security": ap.security,
+                    "co_channel": bool(active_freq and ap.freq_mhz == active_freq),
+                }
+            )
+        with self._lock:
+            self._cached_aps = rows[:40]
+            return list(self._cached_aps)
+
     def subscribe(self) -> queue.Queue[dict[str, Any]]:
-        sub_q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=32)
+        sub_q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=40)
         with self._lock:
             self._subscribers.add(sub_q)
         return sub_q
@@ -246,6 +391,7 @@ class MonitoringRuntime:
         with self._lock:
             detectors = self.fusion.detectors
             first_prof = detectors[0].profile if detectors else LAPTOP_PROFILE
+            elapsed = 0.0 if self._start_time == 0.0 else (time.time() - self._start_time)
             return {
                 "mode": self.effective_mode,
                 "lan_ip": self.lan_ip,
@@ -259,9 +405,16 @@ class MonitoringRuntime:
                     "std_enter": first_prof.std_enter,
                     "std_exit": first_prof.std_exit,
                 },
+                "kpis": self._compute_kpis_locked(elapsed),
+                "sensor_stickers": dict(self.sensor_stickers),
+                "network_card": self.network_card.to_dict(),
+                "phones": {sid: hw.to_dict() for sid, hw in self.phone_hardware.items()},
                 "latest": self._latest_snapshot.to_dict() if self._latest_snapshot else None,
                 "history": list(self._history),
-                "events": [e.to_dict() for e in self.fusion.events[-50:]],
+                "markers": list(self._markers),
+                "events": [e.to_dict() for e in self.fusion.events[-60:]],
+                "lan_devices": list(self._cached_lan_devices),
+                "nearby_aps": list(self._cached_aps),
             }
 
     def stop(self) -> None:

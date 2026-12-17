@@ -174,9 +174,9 @@ def _run_terminal_loop(runtime: MonitoringRuntime, *, duration_s: float, no_clea
 def _add_common_sensor_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--mode",
-        choices=("auto", "laptop", "hybrid"),
+        choices=("auto", "laptop", "phone", "hybrid"),
         default="auto",
-        help="Operating mode: standalone `laptop`, dual `hybrid`, or `auto` (default: auto)",
+        help="Operating mode: standalone `laptop`, standalone `phone`, dual `hybrid`, or `auto` (default: auto)",
     )
     parser.add_argument("--interface", default=None, help="Linux Wi-Fi interface (auto-detected if omitted)")
     parser.add_argument(

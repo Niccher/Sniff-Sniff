@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-RunMode = Literal["auto", "laptop", "hybrid"]
+RunMode = Literal["auto", "laptop", "phone", "hybrid"]
 
 INTERFACE_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,32}$")
 ADB_TARGET_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
@@ -104,10 +104,10 @@ class AppConfig:
     no_clear: bool = False
 
     def resolve_bind_host(self) -> str:
-        """Bind loopback in standalone laptop mode unless --lan or --host is explicit."""
+        """Bind loopback in standalone laptop mode unless --lan, hybrid, or phone mode is active."""
         if self.host:
             return self.host
-        if self.lan or self.mode == "hybrid":
+        if self.lan or self.mode in ("hybrid", "phone"):
             return "0.0.0.0"
         return "127.0.0.1"
 
