@@ -73,12 +73,52 @@ class TestWebDashboardApi(unittest.TestCase):
         status, html = self._request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn("Sniff Sniff", html)
+        self.assertIn("/vendor/bootstrap/bootstrap.min.css", html)
+        self.assertIn("/vendor/bootstrap-icons/bootstrap-icons.min.css", html)
+
+        # Verify vendored Bootstrap & icon assets serve cleanly
+        for asset in (
+            "/vendor/bootstrap/bootstrap.min.css",
+            "/vendor/bootstrap/bootstrap.bundle.min.js",
+            "/vendor/bootstrap-icons/bootstrap-icons.min.css",
+        ):
+            code, _ = self._request("GET", asset)
+            self.assertEqual(code, 200, f"Expected 200 for {asset}")
+
+        # Verify static traversal is blocked
+        bad_code, _ = self._request("GET", "/vendor/../../pyproject.toml")
+        self.assertIn(bad_code, (403, 404))
 
         status, text = self._request("GET", "/api/status")
         self.assertEqual(status, 200)
         data = json.loads(text)
         self.assertEqual(data["mode"], "replay")
         self.assertIn("thresholds", data)
+        self.assertIn("kpis", data)
+        self.assertIn("sensor_stickers", data)
+
+    def test_marker_network_and_scan_endpoints(self) -> None:
+        status, text = self._request("POST", "/api/marker", {"note": "Walked past desk"})
+        self.assertEqual(status, 200)
+        body = json.loads(text)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["marker"]["note"], "Walked past desk")
+
+        status, text = self._request("GET", "/api/status")
+        self.assertEqual(status, 200)
+        st = json.loads(text)
+        self.assertEqual(len(st["markers"]), 1)
+
+        status, text = self._request("GET", "/api/network?sweep=0")
+        self.assertEqual(status, 200)
+        net = json.loads(text)
+        self.assertIn("network_card", net)
+        self.assertIn("lan_devices", net)
+        self.assertIn("adb_devices", net)
+
+        status, text = self._request("GET", "/api/scan")
+        self.assertEqual(status, 200)
+        self.assertIn("aps", json.loads(text))
 
     def test_config_update_and_validation(self) -> None:
         status, text = self._request("POST", "/api/config", {"delta_enter": 3.5, "std_enter": 1.6})

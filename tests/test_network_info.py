@@ -1,0 +1,144 @@
+"""Unit tests for NIC hardware inspection, sticker generation, and LAN device parsing."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from sniff_sniff.network_info import (
+    NetworkCardInfo,
+    PhoneHardwareInfo,
+    build_laptop_stickers,
+    build_phone_stickers,
+    freq_to_band_and_channel,
+    parse_ip_neigh,
+    parse_iw_dev_details,
+    parse_iw_phy_modes,
+    parse_iw_station_dump,
+    parse_lspci_wifi_details,
+)
+
+
+class TestNetworkInfo(unittest.TestCase):
+    def test_freq_to_band_and_channel(self) -> None:
+        self.assertEqual(freq_to_band_and_channel(2412), ("2.4 GHz", 1))
+        self.assertEqual(freq_to_band_and_channel(2442), ("2.4 GHz", 7))
+        self.assertEqual(freq_to_band_and_channel(2484), ("2.4 GHz", 14))
+        self.assertEqual(freq_to_band_and_channel(5180), ("5 GHz", 36))
+        self.assertEqual(freq_to_band_and_channel(5745), ("5 GHz", 149))
+        self.assertEqual(freq_to_band_and_channel(None), ("", None))
+
+    def test_parse_lspci_wifi_details(self) -> None:
+        sample = """
+02:00.0 Network controller [0280]: Intel Corporation Wireless 8265 / 8275 [8086:24fd] (rev 78)
+\tSubsystem: Intel Corporation Dual Band Wireless-AC 8265 [8086:1010]
+\tKernel driver in use: iwlwifi
+\tKernel modules: iwlwifi
+"""
+        chip, pci_id, drv = parse_lspci_wifi_details(sample)
+        self.assertIn("Intel Corporation Wireless 8265", chip)
+        self.assertEqual(pci_id, "8086:24fd")
+        self.assertEqual(drv, "iwlwifi")
+
+    def test_parse_iw_dev_station_and_phy(self) -> None:
+        iw_dev = """
+phy#0
+\tInterface wlp2s0
+\t\taddr 84:fd:d1:72:b0:b4
+\t\tchannel 7 (2442 MHz), width: 40 MHz, center1: 2452 MHz
+\t\ttxpower 22.00 dBm
+"""
+        details = parse_iw_dev_details(iw_dev, "wlp2s0")
+        self.assertEqual(details["mac_address"], "84:fd:d1:72:b0:b4")
+        self.assertEqual(details["channel"], 7)
+        self.assertEqual(details["freq_mhz"], 2442)
+        self.assertEqual(details["channel_width"], "40 MHz")
+        self.assertEqual(details["tx_power_dbm"], 22.0)
+
+        sta_dump = """
+Station 4c:f9:5d:c3:2b:34 (on wlp2s0)
+\ttx retries:\t42
+\ttx failed:\t1
+\ttx bitrate:\t144.4 MBit/s MCS 15 short GI
+\trx bitrate:\t130.0 MBit/s MCS 14
+"""
+        sta = parse_iw_station_dump(sta_dump)
+        self.assertEqual(sta["tx_retries"], 42)
+        self.assertEqual(sta["tx_failed"], 1)
+        self.assertEqual(sta["tx_bitrate_mbps"], 144.4)
+        self.assertEqual(sta["rx_bitrate_mbps"], 130.0)
+
+        iw_list = """
+\tSupported interface modes:
+\t\t * IBSS
+\t\t * managed
+\t\t * monitor
+\tBand 1:
+"""
+        modes = parse_iw_phy_modes(iw_list)
+        self.assertIn("monitor", modes)
+        self.assertIn("managed", modes)
+
+    def test_parse_ip_neigh_roles_and_ordering(self) -> None:
+        neigh = """
+192.168.100.99 dev wlp2s0 lladdr aa:bb:cc:dd:ee:99 STALE
+192.168.100.76 dev wlp2s0 lladdr ee:07:2d:90:75:be REACHABLE
+192.168.100.1 dev wlp2s0 lladdr 4c:f9:5d:c3:2b:34 REACHABLE
+192.168.100.200 dev wlp2s0 FAILED
+"""
+        devices = parse_ip_neigh(
+            neigh,
+            local_ip="192.168.100.80",
+            local_mac="84:fd:d1:72:b0:b4",
+            local_iface="wlp2s0",
+            gateway_ip="192.168.100.1",
+            phone_ips={"192.168.100.76"},
+        )
+        # FAILED entry excluded; local host added
+        ips = [d.ip for d in devices]
+        self.assertEqual(ips, ["192.168.100.1", "192.168.100.80", "192.168.100.76", "192.168.100.99"])
+        self.assertEqual(devices[0].role, "Gateway / Router")
+        self.assertEqual(devices[1].role, "This Laptop")
+        self.assertEqual(devices[2].role, "ADB Phone")
+        self.assertEqual(devices[3].role, "LAN Host")
+
+    def test_sticker_builders(self) -> None:
+        nic = NetworkCardInfo(
+            chipset="Intel Corporation Wireless 8265",
+            pci_id="8086:24fd",
+            driver="iwlwifi",
+            band="2.4 GHz",
+            channel=7,
+            freq_mhz=2442,
+            channel_width="40 MHz",
+            monitor_mode_supported=True,
+            csi_capable=False,
+        )
+        l_stickers = build_laptop_stickers(nic)
+        texts = [s.text for s in l_stickers]
+        self.assertTrue(any("Intel Wireless 8265" in t for t in texts))
+        self.assertIn("iwlwifi", texts)
+        self.assertIn("Monitor OK", texts)
+        self.assertIn("RSSI Tier (No CSI)", texts)
+
+        phone = PhoneHardwareInfo(
+            serial="192.168.100.76:5555",
+            transport="tcp",
+            brand="TECNO",
+            model="TECNO CM6",
+            android_version="16",
+            soc="mt6789",
+        )
+        p_stickers = build_phone_stickers(phone)
+        p_texts = [s.text for s in p_stickers]
+        self.assertIn("TECNO CM6", p_texts)
+        self.assertIn("Android 16", p_texts)
+        self.assertIn("mt6789", p_texts)
+        self.assertIn("ADB Wi-Fi", p_texts)
+
+
+if __name__ == "__main__":
+    unittest.main()

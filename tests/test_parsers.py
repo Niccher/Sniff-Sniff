@@ -64,7 +64,7 @@ ABC12345               unauthorized usb:1-2
 
         status_line = (
             'WifiInfo: SSID: "Porpoise", BSSID: 4c:f9:5d:c3:2b:34, '
-            "RSSI: -51, Link speed: 65Mbps, Frequency: 2442MHz"
+            "RSSI: -51, Link speed: 65Mbps, Tx Link speed: 65Mbps, Rx Link speed: 72Mbps, Frequency: 2442MHz"
         )
         sample = parse_adb_wifi_status_line(status_line, 1234.5)
         self.assertIsNotNone(sample)
@@ -73,6 +73,8 @@ ABC12345               unauthorized usb:1-2
         self.assertEqual(sample.ssid, "Porpoise")
         self.assertEqual(sample.bssid, "4c:f9:5d:c3:2b:34")
         self.assertEqual(sample.freq_mhz, 2442)
+        self.assertEqual(sample.tx_mbps, 65.0)
+        self.assertEqual(sample.rx_mbps, 72.0)
 
     def test_parse_scan_outputs(self) -> None:
         adb_scan = """
