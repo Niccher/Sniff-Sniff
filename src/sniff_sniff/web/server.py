@@ -150,11 +150,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     f'<div class="doc-nav-section text-uppercase text-secondary fw-semibold px-3 pt-3 pb-1" '
                     f'data-doc-section="{html.escape(sec)}">{html.escape(sec)}</div>'
                 )
-            active = " active" if item["slug"] == doc["slug"] else ""
+            is_active = item["slug"] == doc["slug"]
+            item_cls = (
+                "list-group-item list-group-item-action py-1 px-3 small active"
+                if is_active
+                else "list-group-item list-group-item-action bg-transparent py-1 px-3 small"
+            )
             nav_items.append(
                 f'<a href="/docs?page={html.escape(item["slug"])}" '
                 f'data-doc-title="{html.escape(item["title"].lower())}" '
-                f'class="list-group-item list-group-item-action bg-transparent py-1 px-3 small{active}">'
+                f'class="{item_cls}">'
                 f'<i class="bi {html.escape(item["icon"])} me-2"></i>'
                 f'{html.escape(item["title"])}</a>'
             )
