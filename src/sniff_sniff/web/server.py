@@ -16,6 +16,15 @@ from sniff_sniff.storage.logger import list_sessions, load_session_series, resol
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
+EXTRA_MIME_TYPES: dict[str, str] = {
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".svg": "image/svg+xml",
+}
+
 
 class SniffHttpServer(ThreadingHTTPServer):
     """ThreadingHTTPServer carrying a reference to the MonitoringRuntime."""
@@ -29,7 +38,7 @@ class SniffHttpServer(ThreadingHTTPServer):
 
 
 class DashboardRequestHandler(BaseHTTPRequestHandler):
-    """Handles static UI assets, JSON REST endpoints, and live SSE event streams."""
+    """Handles static UI/vendor assets, JSON REST endpoints, and live SSE streams."""
 
     server: SniffHttpServer
 
@@ -46,17 +55,30 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_static(self, filename: str) -> None:
-        path = (STATIC_DIR / filename).resolve()
-        if path.parent != STATIC_DIR.resolve() or not path.is_file():
+    def _send_static(self, rel_path: str) -> None:
+        """Safely serve a file strictly contained inside STATIC_DIR (supports nested vendor/)."""
+        root = STATIC_DIR.resolve()
+        target = (root / rel_path.lstrip("/")).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError:
+            self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
+            return
+        if not target.is_file():
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             return
-        mime, _ = mimetypes.guess_type(path.name)
-        data = path.read_bytes()
+
+        content_type = EXTRA_MIME_TYPES.get(target.suffix.lower())
+        if not content_type:
+            guessed, _ = mimetypes.guess_type(target.name)
+            content_type = guessed or "application/octet-stream"
+
+        data = target.read_bytes()
+        cache_header = "public, max-age=86400" if "/vendor/" in f"/{rel_path}" else "no-cache"
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", f"{mime or 'application/octet-stream'}; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", cache_header)
         self.end_headers()
         self.wfile.write(data)
 
@@ -70,15 +92,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
         sub_q = self.server.runtime.subscribe()
         try:
-            # Send initial status immediately so the client renders without waiting
             init_data = json.dumps(self.server.runtime.get_status())
             self.wfile.write(f"event: init\ndata: {init_data}\n\n".encode("utf-8"))
             self.wfile.flush()
 
             while not self.server.runtime.stop_event.is_set():
                 try:
-                    tick = sub_q.get(timeout=10.0)
-                    chunk = f"event: tick\ndata: {json.dumps(tick)}\n\n".encode("utf-8")
+                    msg = sub_q.get(timeout=10.0)
+                    ev_name = str(msg.get("_event", "tick"))
+                    ev_data = msg.get("data", msg)
+                    chunk = f"event: {ev_name}\ndata: {json.dumps(ev_data)}\n\n".encode("utf-8")
                     self.wfile.write(chunk)
                     self.wfile.flush()
                 except queue.Empty:
@@ -92,11 +115,12 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
 
         if path in ("/", "/index.html"):
             self._send_static("index.html")
             return
-        if path in ("/styles.css", "/app.js"):
+        if path in ("/styles.css", "/app.js") or path.startswith("/vendor/"):
             self._send_static(path.lstrip("/"))
             return
         if path == "/api/status":
@@ -104,6 +128,13 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/events":
             self._handle_sse()
+            return
+        if path == "/api/network":
+            sweep = query.get("sweep", ["0"])[0] in ("1", "true", "yes")
+            self._send_json(self.server.runtime.refresh_network_inventory(active_sweep=sweep))
+            return
+        if path == "/api/scan":
+            self._send_json({"aps": self.server.runtime.scan_nearby_aps()})
             return
         if path == "/api/sessions":
             sessions = [s.to_dict() for s in list_sessions(self.server.runtime.config.log_dir)]
@@ -147,6 +178,17 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
 
+    def _read_json_body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length < 0 or length > 8192:
+            raise ValueError("Invalid request body size")
+        if length == 0:
+            return {}
+        parsed = json.loads(self.rfile.read(length).decode("utf-8"))
+        if not isinstance(parsed, dict):
+            raise ValueError("JSON body must be an object")
+        return parsed
+
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
@@ -156,13 +198,21 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "message": "Recalibration triggered"})
             return
 
+        if path == "/api/marker":
+            try:
+                body = self._read_json_body()
+                note = str(body.get("note", "")).strip()[:120]
+                marker = self.server.runtime.add_marker(note)
+                self._send_json({"ok": True, "marker": marker})
+            except (ValueError, TypeError, json.JSONDecodeError) as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            return
+
         if path == "/api/config":
             try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if length <= 0 or length > 8192:
-                    self._send_json({"error": "Invalid request body size"}, HTTPStatus.BAD_REQUEST)
-                    return
-                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                body = self._read_json_body()
+                if not body:
+                    raise ValueError("Empty configuration payload")
                 delta_enter = body.get("delta_enter")
                 std_enter = body.get("std_enter")
                 if delta_enter is not None:
