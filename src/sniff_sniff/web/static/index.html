@@ -375,6 +375,18 @@
             </button>
           </div>
           <div class="card-body p-0">
+            <!-- Unconnected Multi-AP Signal Watchlist (shown when 1+ neighboring routers are watched) -->
+            <div class="p-2 border-bottom border-secondary-subtle bg-body-tertiary d-none" id="watchlistPanel">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <small class="text-info fw-semibold">
+                  <i class="bi bi-eye-fill me-1"></i>Watched Unconnected APs (Polled Every 4s)
+                </small>
+                <button class="btn btn-sm btn-link text-secondary py-0 px-1 text-decoration-none" id="btnClearWatchlist" type="button">
+                  Clear All
+                </button>
+              </div>
+              <div class="row g-2" id="watchlistGrid"></div>
+            </div>
             <div class="table-responsive sniff-scroll-table">
               <table class="table table-sm table-hover align-middle mb-0 small">
                 <thead class="table-dark sticky-top">
@@ -384,10 +396,11 @@
                     <th>Freq</th>
                     <th>Source</th>
                     <th>BSSID</th>
+                    <th class="text-end">Watch</th>
                   </tr>
                 </thead>
                 <tbody id="nearbyApsBody">
-                  <tr><td colspan="5" class="text-center text-secondary py-3">Click <strong>Scan Nearby APs</strong> to inspect neighboring routers and co-channel congestion.</td></tr>
+                  <tr><td colspan="6" class="text-center text-secondary py-3">Click <strong>Scan Nearby APs</strong> to inspect neighboring routers and watch unconnected APs.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -500,7 +513,13 @@
               <i class="bi bi-clipboard me-1"></i>Copy
             </button>
           </div>
-          <h6 class="small text-uppercase text-secondary fw-semibold">Connected ADB Devices</h6>
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 class="small text-uppercase text-secondary fw-semibold mb-0">Connected ADB Devices</h6>
+            <button class="btn btn-sm btn-outline-warning" type="button" id="btnDiscoverPhone"
+                    data-bs-toggle="tooltip" data-bs-title="Probe local /24 subnet on port 5555 & mDNS, connect ADB, and hot-attach live">
+              <i class="bi bi-search me-1"></i>Scan LAN &amp; Attach Phone
+            </button>
+          </div>
           <ul class="list-group list-group-flush mb-3 small" id="adbDeviceList">
             <li class="list-group-item bg-transparent text-secondary">Checking ADB devices…</li>
           </ul>
@@ -604,8 +623,10 @@
 ./sniff laptop       # Laptop only
 ./sniff phone        # Phone only (ADB)
 ./sniff hybrid       # Laptop + Phone
+./sniff find-phone   # Scan LAN for ADB phone
 ./sniff doctor       # Hardware check
 ./sniff scan         # Nearby Wi-Fi APs
+sudo ./sniff monitor -c 7  # Passive 10Hz beacons
 ./sniff test         # Run test suite</code></pre>
 
       <h6 class="text-uppercase text-secondary small fw-semibold">Documentation Pages</h6>

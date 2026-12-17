@@ -53,6 +53,8 @@
     audioCtx: null,
     replayData: null,
     replayFilename: "",
+    nearbyAps: [],
+    watchlist: [],
     evtSource: null,
     lanUrl: window.location.origin,
   };
@@ -101,6 +103,9 @@
     apCount: document.getElementById("apCount"),
     nearbyApsBody: document.getElementById("nearbyApsBody"),
     btnScanAps: document.getElementById("btnScanAps"),
+    watchlistPanel: document.getElementById("watchlistPanel"),
+    watchlistGrid: document.getElementById("watchlistGrid"),
+    btnClearWatchlist: document.getElementById("btnClearWatchlist"),
     sessionsBody: document.getElementById("sessionsBody"),
     btnRefreshSessions: document.getElementById("btnRefreshSessions"),
     footerVersion: document.getElementById("footerVersion"),
@@ -115,6 +120,7 @@
     phoneQrWrap: document.getElementById("phoneQrWrap"),
     phoneUrlInput: document.getElementById("phoneUrlInput"),
     btnCopyPhoneUrl: document.getElementById("btnCopyPhoneUrl"),
+    btnDiscoverPhone: document.getElementById("btnDiscoverPhone"),
     adbDeviceList: document.getElementById("adbDeviceList"),
     sensorDetailModalLabel: document.getElementById("sensorDetailModalLabel"),
     sensorDetailBody: document.getElementById("sensorDetailBody"),
@@ -1092,18 +1098,123 @@
     }
   }
 
+  function renderWatchlist(items) {
+    state.watchlist = items || [];
+    if (!el.watchlistPanel || !el.watchlistGrid) return;
+    disposeTooltips(el.watchlistGrid);
+    el.watchlistGrid.textContent = "";
+
+    if (state.watchlist.length === 0) {
+      el.watchlistPanel.classList.add("d-none");
+      return;
+    }
+
+    el.watchlistPanel.classList.remove("d-none");
+    for (const item of state.watchlist) {
+      const col = document.createElement("div");
+      col.className = "col-12 col-sm-6";
+
+      const chip = document.createElement("div");
+      chip.className = `watch-chip d-flex justify-content-between align-items-center gap-2${
+        item.state === "MOTION" ? " is-motion" : ""
+      }`;
+
+      const left = document.createElement("div");
+      left.className = "min-w-0";
+      const title = document.createElement("div");
+      title.className = "small fw-semibold text-truncate";
+      title.textContent = item.ssid || item.bssid;
+      const meta = document.createElement("div");
+      meta.className = "font-monospace text-secondary";
+      meta.style.fontSize = "0.73rem";
+      meta.textContent = `${formatVal(item.rssi, " dBm")} · base ${formatVal(item.baseline)} · Δ${formatVal(item.delta, " dB")}`;
+      left.append(title, meta);
+
+      const right = document.createElement("div");
+      right.className = "d-flex align-items-center gap-1 flex-shrink-0";
+      const badge = document.createElement("span");
+      badge.className = stateBadgeClass(item.state);
+      badge.textContent = item.state;
+
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "btn btn-sm btn-link text-secondary p-0 ms-1";
+      rmBtn.setAttribute("data-bs-toggle", "tooltip");
+      rmBtn.setAttribute("data-bs-title", "Stop watching this AP");
+      rmBtn.appendChild(createIcon("bi-x-lg"));
+      rmBtn.addEventListener("click", () => toggleWatchAp(item.bssid, item.ssid, true));
+
+      right.append(badge, rmBtn);
+      chip.append(left, right);
+      col.appendChild(chip);
+      el.watchlistGrid.appendChild(col);
+    }
+    initTooltips(el.watchlistGrid);
+  }
+
+  async function toggleWatchAp(bssid, ssid, currentlyWatched) {
+    try {
+      const res = await fetch("/api/watchlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: currentlyWatched ? "remove" : "add",
+          bssid,
+          ssid,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "Watchlist update failed");
+        return;
+      }
+      renderWatchlist(data.watchlist);
+      renderNearbyAps(state.nearbyAps);
+      showToast(currentlyWatched ? `Stopped watching ${ssid}` : `Watching unconnected AP: ${ssid}`);
+    } catch (_) {
+      showToast("Watchlist request failed");
+    }
+  }
+
+  async function discoverAndAttachPhone() {
+    if (!el.btnDiscoverPhone) return;
+    el.btnDiscoverPhone.disabled = true;
+    setButtonLabel(el.btnDiscoverPhone, "bi-hourglass-split", "Scanning /24…");
+    try {
+      const res = await fetch("/api/adb/discover", { method: "POST" });
+      const data = await res.json();
+      renderAdbDevicesModal(data.adb_devices || []);
+      if (data.attached && data.attached.length > 0) {
+        const names = data.attached.map((a) => a.label).join(", ");
+        showToast(`Attached live: ${names}`);
+      } else if (data.adb_devices && data.adb_devices.length > 0) {
+        showToast("ADB phone(s) already attached");
+      } else {
+        showToast(`No ADB phones found on ${data.probed_subnet || "LAN"}`);
+      }
+    } catch (_) {
+      showToast("LAN ADB discovery failed");
+    } finally {
+      el.btnDiscoverPhone.disabled = false;
+      setButtonLabel(el.btnDiscoverPhone, "bi-search", "Scan LAN & Attach Phone");
+    }
+  }
+
   function renderNearbyAps(aps) {
     const list = aps || [];
+    state.nearbyAps = list;
     el.apCount.textContent = String(list.length);
     disposeTooltips(el.nearbyApsBody);
     el.nearbyApsBody.textContent = "";
 
     if (list.length === 0) {
       el.nearbyApsBody.appendChild(
-        createEmptyTableRow(5, "No APs returned. Click Scan Nearby APs to run a fresh scan.")
+        createEmptyTableRow(6, "No APs returned. Click Scan Nearby APs to run a fresh scan.")
       );
       return;
     }
+
+    const watchedSet = new Set(state.watchlist.map((w) => (w.bssid || "").toLowerCase()));
 
     for (const ap of list) {
       const tr = document.createElement("tr");
@@ -1144,7 +1255,25 @@
       bssidTd.className = "font-monospace text-secondary";
       bssidTd.textContent = ap.bssid;
 
-      tr.append(ssidTd, sigTd, freqTd, srcTd, bssidTd);
+      const watchTd = document.createElement("td");
+      watchTd.className = "text-end";
+      const isWatched = watchedSet.has((ap.bssid || "").toLowerCase());
+      const wBtn = document.createElement("button");
+      wBtn.type = "button";
+      wBtn.className = isWatched ? "btn btn-sm btn-info py-0 px-2" : "btn btn-sm btn-outline-secondary py-0 px-2";
+      wBtn.setAttribute("data-bs-toggle", "tooltip");
+      wBtn.setAttribute(
+        "data-bs-title",
+        isWatched ? "Stop tracking this unconnected router" : "Track RSSI shifts on this unconnected router"
+      );
+      wBtn.append(
+        createIcon(isWatched ? "bi-eye-fill" : "bi-eye", "me-1"),
+        document.createTextNode(isWatched ? "Watching" : "Watch")
+      );
+      wBtn.addEventListener("click", () => toggleWatchAp(ap.bssid, ap.ssid, isWatched));
+      watchTd.appendChild(wBtn);
+
+      tr.append(ssidTd, sigTd, freqTd, srcTd, bssidTd, watchTd);
       el.nearbyApsBody.appendChild(tr);
     }
     initTooltips(el.nearbyApsBody);
@@ -1336,6 +1465,7 @@
     if (status.kpis) renderKpis(status.kpis);
     if (status.network_card) renderNetworkCard(status.network_card);
     if (status.lan_devices && status.lan_devices.length > 0) renderLanDevices(status.lan_devices);
+    if (status.watchlist) renderWatchlist(status.watchlist);
     if (status.nearby_aps && status.nearby_aps.length > 0) renderNearbyAps(status.nearby_aps);
 
     state.history = (status.history || []).slice(-MAX_POINTS).map(normalizeTick);
@@ -1379,6 +1509,24 @@
           renderEvents();
         }
         drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
+      } catch (_) {}
+    });
+    es.addEventListener("topology", (e) => {
+      try {
+        const topo = JSON.parse(e.data);
+        if (topo.mode) el.modeBadge.textContent = `${String(topo.mode).toUpperCase()} MODE`;
+        if (topo.sensor_stickers) {
+          state.sensorStickers = topo.sensor_stickers;
+          state.sensorCardSignature = "";
+          state.rfMapSignature = "";
+        }
+        if (topo.attached_label) showToast(`Hot-attached: ${topo.attached_label}`);
+      } catch (_) {}
+    });
+    es.addEventListener("watchlist", (e) => {
+      try {
+        renderWatchlist(JSON.parse(e.data));
+        if (state.nearbyAps.length > 0) renderNearbyAps(state.nearbyAps);
       } catch (_) {}
     });
   }
@@ -1521,6 +1669,20 @@
   el.btnSweepLan.addEventListener("click", () => refreshNetworkInventory(true));
   el.btnScanAps.addEventListener("click", scanNearbyAps);
   el.btnRefreshSessions.addEventListener("click", loadSessions);
+  if (el.btnDiscoverPhone) el.btnDiscoverPhone.addEventListener("click", discoverAndAttachPhone);
+  if (el.btnClearWatchlist) {
+    el.btnClearWatchlist.addEventListener("click", async () => {
+      const res = await fetch("/api/watchlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "clear" }),
+      });
+      const data = await res.json();
+      renderWatchlist(data.watchlist || []);
+      renderNearbyAps(state.nearbyAps);
+      showToast("Cleared unconnected AP watchlist");
+    });
+  }
 
   document.getElementById("replayModal").addEventListener("shown.bs.modal", () => {
     if (state.replayData) {

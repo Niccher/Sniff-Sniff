@@ -314,6 +314,17 @@ canvas {
   border: 1px solid var(--sniff-border);
 }
 
+.watch-chip {
+  background-color: #0b1322;
+  border: 1px solid var(--sniff-border);
+  border-radius: 0.55rem;
+  padding: 0.45rem 0.6rem;
+}
+
+.watch-chip.is-motion {
+  border-color: rgba(239, 68, 68, 0.85);
+}
+
 @keyframes rfPulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
