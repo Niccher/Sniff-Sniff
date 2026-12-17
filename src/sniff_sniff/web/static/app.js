@@ -1,34 +1,55 @@
 (() => {
   "use strict";
 
+  /**
+   * Sniff Sniff — Single-Page Bootstrap 5 Live Dashboard Controller
+   *
+   * Connects to `/api/events` (SSE) for real-time RSSI & marker updates and uses
+   * REST endpoints for thresholds, recalibration, LAN device inventory, nearby AP
+   * scans, and saved CSV replay inside Bootstrap Modals.
+   */
+
   const PALETTE = ["#38bdf8", "#f59e0b", "#a78bfa", "#34d399", "#fb7185"];
   const MAX_POINTS = 180;
 
   const state = {
+    viewFilter: "all", // "all" | "laptop" | "phone"
     history: [],
+    markers: [],
     events: [],
     sensorOrder: [],
+    sensorStickers: {},
+    latestSensors: [],
+    networkCard: null,
+    phones: {},
+    adbDevices: [],
     paused: false,
     soundEnabled: false,
     audioCtx: null,
     replayData: null,
     evtSource: null,
+    lanUrl: window.location.origin,
   };
 
+  // DOM references
   const el = {
     connDot: document.getElementById("connDot"),
-    modeSubtitle: document.getElementById("modeSubtitle"),
-    tabLive: document.getElementById("tabLive"),
-    tabReplay: document.getElementById("tabReplay"),
-    liveView: document.getElementById("liveView"),
-    replayView: document.getElementById("replayView"),
+    modeBadge: document.getElementById("modeBadge"),
+    viewFilterGroup: document.getElementById("viewFilterGroup"),
     roomBanner: document.getElementById("roomBanner"),
     roomStateText: document.getElementById("roomStateText"),
+    activeFilterNote: document.getElementById("activeFilterNote"),
     roomDetail: document.getElementById("roomDetail"),
     intensityValue: document.getElementById("intensityValue"),
     intensityBar: document.getElementById("intensityBar"),
+    kpiUptime: document.getElementById("kpiUptime"),
+    kpiEvents: document.getElementById("kpiEvents"),
+    kpiActivePct: document.getElementById("kpiActivePct"),
+    kpiPeakDelta: document.getElementById("kpiPeakDelta"),
+    kpiAvgFloor: document.getElementById("kpiAvgFloor"),
     chartLegend: document.getElementById("chartLegend"),
     signalChart: document.getElementById("signalChart"),
+    heatmapStrip: document.getElementById("heatmapStrip"),
     sensorGrid: document.getElementById("sensorGrid"),
     btnRecalibrate: document.getElementById("btnRecalibrate"),
     btnPause: document.getElementById("btnPause"),
@@ -37,19 +58,104 @@
     stdSlider: document.getElementById("stdSlider"),
     deltaVal: document.getElementById("deltaVal"),
     stdVal: document.getElementById("stdVal"),
-    lanHint: document.getElementById("lanHint"),
+    lanUrlInline: document.getElementById("lanUrlInline"),
+    btnCopyLanInline: document.getElementById("btnCopyLanInline"),
     eventCount: document.getElementById("eventCount"),
     eventList: document.getElementById("eventList"),
+    nicStickersInline: document.getElementById("nicStickersInline"),
+    nicSummaryBody: document.getElementById("nicSummaryBody"),
+    btnRefreshNic: document.getElementById("btnRefreshNic"),
+    lanDeviceCount: document.getElementById("lanDeviceCount"),
+    lanDevicesBody: document.getElementById("lanDevicesBody"),
+    btnRefreshLan: document.getElementById("btnRefreshLan"),
+    btnSweepLan: document.getElementById("btnSweepLan"),
+    apCount: document.getElementById("apCount"),
+    nearbyApsBody: document.getElementById("nearbyApsBody"),
+    btnScanAps: document.getElementById("btnScanAps"),
+    sessionsBody: document.getElementById("sessionsBody"),
     btnRefreshSessions: document.getElementById("btnRefreshSessions"),
-    sessionSelect: document.getElementById("sessionSelect"),
-    btnDownloadCsv: document.getElementById("btnDownloadCsv"),
-    replayChart: document.getElementById("replayChart"),
+    // Modals
+    nicModalStickers: document.getElementById("nicModalStickers"),
+    nicModalTableBody: document.getElementById("nicModalTableBody"),
+    ufwHintCode: document.getElementById("ufwHintCode"),
+    btnCopyUfw: document.getElementById("btnCopyUfw"),
+    phoneUrlInput: document.getElementById("phoneUrlInput"),
+    btnCopyPhoneUrl: document.getElementById("btnCopyPhoneUrl"),
+    adbDeviceList: document.getElementById("adbDeviceList"),
+    sensorDetailModalLabel: document.getElementById("sensorDetailModalLabel"),
+    sensorDetailBody: document.getElementById("sensorDetailBody"),
+    markerForm: document.getElementById("markerForm"),
+    markerNoteInput: document.getElementById("markerNoteInput"),
+    replayModalLabel: document.getElementById("replayModalLabel"),
     replayLegend: document.getElementById("replayLegend"),
+    replayDownloadBtn: document.getElementById("replayDownloadBtn"),
+    replayChart: document.getElementById("replayChart"),
     replayMeta: document.getElementById("replayMeta"),
+    appToast: document.getElementById("appToast"),
+    appToastBody: document.getElementById("appToastBody"),
   };
 
-  function sensorColor(index) {
-    return PALETTE[index % PALETTE.length];
+  let toastInstance = null;
+
+  function showToast(msg) {
+    el.appToastBody.textContent = msg;
+    if (!toastInstance && window.bootstrap) {
+      toastInstance = new window.bootstrap.Toast(el.appToast, { delay: 2400 });
+    }
+    if (toastInstance) toastInstance.show();
+  }
+
+  function initTooltips(root = document) {
+    if (!window.bootstrap) return;
+    root.querySelectorAll('[data-bs-toggle="tooltip"]').forEach((node) => {
+      if (!window.bootstrap.Tooltip.getInstance(node)) {
+        new window.bootstrap.Tooltip(node, { trigger: "hover focus" });
+      }
+    });
+    root.querySelectorAll('[data-bs-toggle="popover"]').forEach((node) => {
+      if (!window.bootstrap.Popover.getInstance(node)) {
+        new window.bootstrap.Popover(node);
+      }
+    });
+  }
+
+  function sensorColor(sensorId) {
+    const idx = Math.max(0, state.sensorOrder.indexOf(sensorId));
+    return PALETTE[idx % PALETTE.length];
+  }
+
+  function matchesFilter(sensor) {
+    if (state.viewFilter === "all") return true;
+    if (state.viewFilter === "laptop") {
+      return sensor.kind === "laptop" || sensor.sensor_id.toLowerCase().includes("laptop");
+    }
+    if (state.viewFilter === "phone") {
+      return sensor.kind === "android_adb" || sensor.sensor_id.toLowerCase().includes("phone");
+    }
+    return true;
+  }
+
+  function visibleSensorIds() {
+    const matching = state.latestSensors.filter(matchesFilter).map((s) => s.sensor_id);
+    if (matching.length > 0) return matching;
+    if (state.viewFilter === "all") return [...state.sensorOrder];
+    return state.sensorOrder.filter((sid) =>
+      state.viewFilter === "laptop"
+        ? sid.toLowerCase().includes("laptop")
+        : sid.toLowerCase().includes("phone")
+    );
+  }
+
+  function formatVal(v, suffix = "") {
+    if (v === null || v === undefined || Number.isNaN(v)) return "--";
+    return `${Number(v).toFixed(1)}${suffix}`;
+  }
+
+  function formatUptime(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return m > 0 ? `${m}m ${rem}s` : `${Number(sec || 0).toFixed(1)}s`;
   }
 
   function playAlertBeep() {
@@ -62,7 +168,7 @@
       const osc = state.audioCtx.createOscillator();
       const gain = state.audioCtx.createGain();
       osc.type = "sine";
-      osc.frequency.setValueAtTime(760, state.audioCtx.currentTime);
+      osc.frequency.setValueAtTime(780, state.audioCtx.currentTime);
       gain.gain.setValueAtTime(0.08, state.audioCtx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, state.audioCtx.currentTime + 0.16);
       osc.connect(gain);
@@ -70,137 +176,300 @@
       osc.start();
       osc.stop(state.audioCtx.currentTime + 0.16);
     } catch (_) {
-      // Ignore Web Audio autoplay blocks
+      // Ignore browser autoplay restrictions
     }
   }
 
-  function updateSensorOrder(sensors) {
-    for (const s of sensors || []) {
-      if (!state.sensorOrder.includes(s.sensor_id)) {
-        state.sensorOrder.push(s.sensor_id);
-      }
-    }
+  function createStickerBadge(sticker) {
+    const badge = document.createElement("span");
+    const variant = sticker.variant || "secondary";
+    badge.className = `badge rounded-pill text-bg-${variant} sticker-badge`;
+    badge.setAttribute("data-bs-toggle", "tooltip");
+    badge.setAttribute("data-bs-title", sticker.tooltip || sticker.text);
+
+    const icon = document.createElement("i");
+    icon.className = `bi ${sticker.icon || "bi-tag"} me-1`;
+    badge.append(icon, document.createTextNode(sticker.text));
+    return badge;
   }
 
-  function formatVal(v, suffix = "") {
-    if (v === null || v === undefined || Number.isNaN(v)) return "--";
-    return `${Number(v).toFixed(1)}${suffix}`;
+  function stateBadgeClass(st) {
+    if (st === "MOTION") return "badge text-bg-danger";
+    if (st === "STILL") return "badge text-bg-success";
+    if (st === "CALIBRATING") return "badge text-bg-warning";
+    return "badge text-bg-secondary";
   }
 
-  function pillClass(st) {
-    if (st === "MOTION") return "pill pill-motion";
-    if (st === "STILL") return "pill pill-still";
-    if (st === "CALIBRATING") return "pill pill-calibrating";
-    return "pill pill-offline";
+  function renderKpis(kpis) {
+    if (!kpis) return;
+    el.kpiUptime.textContent = formatUptime(kpis.uptime_s);
+    el.kpiEvents.textContent = String(kpis.total_motion_events ?? 0);
+    el.kpiActivePct.textContent = `${Number(kpis.active_time_pct ?? 0).toFixed(1)}%`;
+    el.kpiPeakDelta.textContent = `${Number(kpis.peak_delta_db ?? 0).toFixed(1)} dB`;
+    el.kpiAvgFloor.textContent =
+      kpis.avg_signal_dbm === null || kpis.avg_signal_dbm === undefined
+        ? "-- dBm"
+        : `${Number(kpis.avg_signal_dbm).toFixed(1)} dBm`;
   }
 
   function renderBanner(tick) {
     if (!tick) return;
-    const rs = tick.room_state || "OFFLINE";
-    el.roomStateText.textContent = rs.replaceAll("_", " ");
-    el.intensityValue.textContent = `${tick.intensity || 0}%`;
-    el.intensityBar.style.width = `${Math.min(100, Math.max(0, tick.intensity || 0))}%`;
+    const filtered = (tick.sensors || []).filter(matchesFilter);
+    const motionPaths = filtered.filter((s) => s.state === "MOTION").map((s) => s.label);
+    const calibrating = filtered.some((s) => s.state === "CALIBRATING");
+    const stillAny = filtered.some((s) => s.state === "STILL");
+    const intensity = filtered.reduce((acc, s) => Math.max(acc, s.intensity || 0), 0);
 
-    el.roomBanner.className = "room-banner";
-    if (rs === "MOTION" || rs === "MULTI_PATH_MOTION") {
+    let roomState = "OFFLINE";
+    if (motionPaths.length >= 2) roomState = "MULTI_PATH_MOTION";
+    else if (motionPaths.length === 1) roomState = "MOTION";
+    else if (calibrating) roomState = "CALIBRATING";
+    else if (stillAny) roomState = "STILL";
+
+    el.roomStateText.textContent = roomState.replaceAll("_", " ");
+    el.activeFilterNote.textContent =
+      state.viewFilter === "all"
+        ? "All Receivers"
+        : state.viewFilter === "laptop"
+        ? "Laptop Only View"
+        : "Phone Only View";
+    el.intensityValue.textContent = `${intensity}%`;
+    el.intensityBar.style.width = `${Math.min(100, Math.max(0, intensity))}%`;
+
+    el.roomBanner.className = "card sniff-banner mb-3";
+    if (roomState === "MOTION" || roomState === "MULTI_PATH_MOTION") {
       el.roomBanner.classList.add("state-motion");
-      const paths = (tick.active_motion_paths || []).join(" + ");
-      el.roomDetail.textContent = `Disturbance on: ${paths || "active RF path"}`;
-    } else if (rs === "STILL") {
+      el.roomDetail.textContent = `Disturbance detected on: ${motionPaths.join(" + ")}`;
+    } else if (roomState === "STILL") {
       el.roomBanner.classList.add("state-still");
-      el.roomDetail.textContent = "All active RF paths are steady. Walk between the router and a receiver to test.";
-    } else if (rs === "CALIBRATING") {
+      el.roomDetail.textContent =
+        "Active RF path(s) are steady. Walk between your router and receiver to test motion.";
+    } else if (roomState === "CALIBRATING") {
       el.roomBanner.classList.add("state-calibrating");
-      el.roomDetail.textContent = "Learning resting baseline… keep still for a few seconds.";
+      el.roomDetail.textContent = "Calibrating resting RSSI baseline… keep still for a few seconds.";
     } else {
       el.roomBanner.classList.add("state-offline");
-      el.roomDetail.textContent = "Waiting for live signal from sensors…";
+      el.roomDetail.textContent =
+        filtered.length === 0
+          ? `No ${state.viewFilter} sensor is active in this session.`
+          : "Waiting for fresh RF signal samples…";
+    }
+  }
+
+  function renderHeatmap() {
+    el.heatmapStrip.textContent = "";
+    const slice = state.history.slice(-90);
+    const sids = visibleSensorIds();
+    for (const pt of slice) {
+      const cell = document.createElement("span");
+      let cls = "heat-offline";
+      const states = sids.map((id) => pt.byId[id]?.state).filter(Boolean);
+      if (states.includes("MOTION")) cls = "heat-motion";
+      else if (states.includes("CALIBRATING")) cls = "heat-calibrating";
+      else if (states.includes("STILL")) cls = "heat-still";
+      cell.className = `heat-cell ${cls}`;
+      el.heatmapStrip.appendChild(cell);
+    }
+  }
+
+  function openSensorDetailModal(sensor) {
+    el.sensorDetailModalLabel.textContent = `${sensor.label} — Deep Telemetry`;
+    el.sensorDetailBody.textContent = "";
+
+    const stickers = state.sensorStickers[sensor.sensor_id] || [];
+    if (stickers.length > 0) {
+      const wrap = document.createElement("div");
+      wrap.className = "mb-3";
+      for (const st of stickers) {
+        const row = document.createElement("div");
+        row.className = "d-flex align-items-start gap-2 mb-2 small";
+        row.appendChild(createStickerBadge(st));
+        const desc = document.createElement("span");
+        desc.className = "text-secondary";
+        desc.textContent = st.tooltip || "";
+        row.appendChild(desc);
+        wrap.appendChild(row);
+      }
+      el.sensorDetailBody.appendChild(wrap);
+    }
+
+    const table = document.createElement("table");
+    table.className = "table table-sm table-striped small mb-0";
+    const tbody = document.createElement("tbody");
+    const rows = [
+      ["Sensor ID", sensor.sensor_id],
+      ["Kind", sensor.kind],
+      ["State", sensor.state],
+      ["Live RSSI", formatVal(sensor.rssi, " dBm")],
+      ["Adaptive Baseline", formatVal(sensor.baseline, " dBm")],
+      ["Delta (Δ)", formatVal(sensor.delta, " dB")],
+      ["Peak Delta (Session)", formatVal(sensor.max_delta, " dB")],
+      ["Jitter (σ)", formatVal(sensor.std, " dB")],
+      ["Average Signal Floor", formatVal(sensor.avg_rssi, " dBm")],
+      ["SSID / BSSID", `${sensor.ssid || "--"} (${sensor.bssid || "--"})`],
+      ["Frequency", sensor.freq_mhz ? `${sensor.freq_mhz} MHz` : "--"],
+      [
+        "Link Bitrate (TX / RX)",
+        `${sensor.tx_mbps ?? "--"} / ${sensor.rx_mbps ?? "--"} Mbps`,
+      ],
+      ["Samples Seen", String(sensor.samples_seen)],
+      ["Motion Triggers", String(sensor.motion_count)],
+      ["Auto-Recalibrations", String(sensor.recalibrated_count)],
+    ];
+    for (const [k, v] of rows) {
+      const tr = document.createElement("tr");
+      const td1 = document.createElement("td");
+      td1.className = "text-secondary";
+      td1.textContent = k;
+      const td2 = document.createElement("td");
+      td2.className = "font-monospace text-end";
+      td2.textContent = v;
+      tr.append(td1, td2);
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    el.sensorDetailBody.appendChild(table);
+
+    if (window.bootstrap) {
+      window.bootstrap.Modal.getOrCreateInstance(document.getElementById("sensorDetailModal")).show();
     }
   }
 
   function renderSensors(sensors) {
-    el.sensorGrid.textContent = "";
+    state.latestSensors = sensors || [];
+    const visible = state.latestSensors.filter(matchesFilter);
+
+    // Update chart legend
     el.chartLegend.textContent = "";
-    if (!sensors || sensors.length === 0) return;
+    for (const s of visible) {
+      const item = document.createElement("span");
+      item.className = "small d-inline-flex align-items-center";
+      const sw = document.createElement("span");
+      sw.className = "legend-swatch";
+      sw.style.backgroundColor = sensorColor(s.sensor_id);
+      item.append(sw, document.createTextNode(s.label));
+      el.chartLegend.appendChild(item);
+    }
 
-    sensors.forEach((s) => {
-      const idx = Math.max(0, state.sensorOrder.indexOf(s.sensor_id));
-      const color = sensorColor(idx);
+    el.sensorGrid.textContent = "";
+    if (visible.length === 0) {
+      const col = document.createElement("div");
+      col.className = "col-12";
+      const alert = document.createElement("div");
+      alert.className = "alert alert-secondary small mb-0";
+      alert.textContent = `No active ${state.viewFilter} sensor in this session. Switch view filter to "All" or connect a device.`;
+      col.appendChild(alert);
+      el.sensorGrid.appendChild(col);
+      return;
+    }
 
-      // Legend chip
-      const chip = document.createElement("span");
-      chip.className = "legend-item";
-      const swatch = document.createElement("span");
-      swatch.className = "legend-swatch";
-      swatch.style.background = color;
-      const lbl = document.createElement("span");
-      lbl.textContent = s.label;
-      chip.append(swatch, lbl);
-      el.chartLegend.appendChild(chip);
+    const colClass = visible.length === 1 ? "col-12" : "col-12 col-lg-6";
+    for (const s of visible) {
+      const col = document.createElement("div");
+      col.className = colClass;
 
-      // Card
-      const card = document.createElement("article");
-      card.className = `sensor-card${s.state === "MOTION" ? " motion" : ""}`;
+      const card = document.createElement("div");
+      card.className = `card sensor-card h-100${s.state === "MOTION" ? " is-motion" : ""}`;
 
-      const top = document.createElement("div");
-      top.className = "sensor-top";
-      const title = document.createElement("div");
-      title.className = "sensor-title";
-      const dot = document.createElement("span");
-      dot.className = "legend-swatch";
-      dot.style.background = color;
-      dot.style.height = "10px";
-      dot.style.width = "10px";
-      dot.style.borderRadius = "50%";
+      const body = document.createElement("div");
+      body.className = "card-body";
+
+      // Header row
+      const head = document.createElement("div");
+      head.className = "d-flex justify-content-between align-items-center gap-2 mb-2";
+      const titleWrap = document.createElement("div");
+      titleWrap.className = "d-flex align-items-center gap-2 fw-bold";
+      const icon = document.createElement("i");
+      icon.className =
+        s.kind === "android_adb" || s.sensor_id.includes("phone")
+          ? "bi bi-phone fs-5 text-warning"
+          : "bi bi-laptop fs-5 text-info";
       const titleText = document.createElement("span");
       titleText.textContent = s.label;
-      title.append(dot, titleText);
+      titleWrap.append(icon, titleText);
 
+      const rightWrap = document.createElement("div");
+      rightWrap.className = "d-flex align-items-center gap-2";
       const badge = document.createElement("span");
-      badge.className = pillClass(s.state);
+      badge.className = stateBadgeClass(s.state);
       badge.textContent = s.state;
-      top.append(title, badge);
 
-      const grid = document.createElement("div");
-      grid.className = "metrics-row";
-      const metrics = [
+      const detailBtn = document.createElement("button");
+      detailBtn.type = "button";
+      detailBtn.className = "btn btn-sm btn-outline-secondary py-0 px-2";
+      detailBtn.setAttribute("data-bs-toggle", "tooltip");
+      detailBtn.setAttribute("data-bs-title", "Open deep telemetry modal");
+      detailBtn.innerHTML = '<i class="bi bi-arrows-fullscreen"></i>';
+      detailBtn.addEventListener("click", () => openSensorDetailModal(s));
+
+      rightWrap.append(badge, detailBtn);
+      head.append(titleWrap, rightWrap);
+      body.appendChild(head);
+
+      // Hardware Stickers Row
+      const stickers = state.sensorStickers[s.sensor_id] || [];
+      if (stickers.length > 0) {
+        const stickerRow = document.createElement("div");
+        stickerRow.className = "d-flex flex-wrap gap-1 mb-3";
+        for (const st of stickers) {
+          stickerRow.appendChild(createStickerBadge(st));
+        }
+        body.appendChild(stickerRow);
+      }
+
+      // Live Metrics Row
+      const mRow = document.createElement("div");
+      mRow.className = "row g-2 mb-2";
+      const cells = [
         ["RSSI", formatVal(s.rssi, " dB")],
         ["Baseline", formatVal(s.baseline, " dB")],
         ["Delta Δ", formatVal(s.delta, " dB")],
         ["Jitter σ", formatVal(s.std, " dB")],
       ];
-      for (const [k, v] of metrics) {
-        const cell = document.createElement("div");
-        cell.className = "metric-cell";
-        const sp = document.createElement("span");
-        sp.textContent = k;
-        const st = document.createElement("strong");
-        st.textContent = v;
-        cell.append(sp, st);
-        grid.appendChild(cell);
+      for (const [k, v] of cells) {
+        const mc = document.createElement("div");
+        mc.className = "col-6 col-sm-3";
+        const box = document.createElement("div");
+        box.className = "metric-box";
+        const lb = document.createElement("span");
+        lb.className = "label";
+        lb.textContent = k;
+        const vl = document.createElement("span");
+        vl.className = "val font-monospace";
+        vl.textContent = v;
+        box.append(lb, vl);
+        mc.appendChild(box);
+        mRow.appendChild(mc);
       }
+      body.appendChild(mRow);
 
-      const meta = document.createElement("div");
-      meta.className = "sensor-meta";
+      // Link telemetry footer
+      const foot = document.createElement("div");
+      foot.className = "small text-secondary d-flex flex-wrap gap-3";
       const parts = [];
       if (s.ssid) parts.push(`SSID: ${s.ssid}`);
-      if (s.freq_mhz) parts.push(`${s.freq_mhz} MHz`);
+      if (s.tx_mbps || s.rx_mbps) {
+        parts.push(`Link: ${s.tx_mbps ?? "--"}/${s.rx_mbps ?? "--"} Mbps`);
+      }
       parts.push(`Samples: ${s.samples_seen}`);
       parts.push(`Triggers: ${s.motion_count}`);
       if (s.recalibrated_count > 0) parts.push(`Auto-settle: ${s.recalibrated_count}`);
-      meta.textContent = parts.join(" · ");
-
-      card.append(top, grid, meta);
+      foot.textContent = parts.join(" · ");
+      body.appendChild(foot);
 
       if (s.error) {
-        const errEl = document.createElement("div");
-        errEl.className = "sensor-error";
-        errEl.textContent = s.error;
-        card.appendChild(errEl);
+        const errBox = document.createElement("div");
+        errBox.className = "alert alert-danger py-1 px-2 small mt-2 mb-0";
+        errBox.textContent = s.error;
+        body.appendChild(errBox);
       }
 
-      el.sensorGrid.appendChild(card);
-    });
+      card.appendChild(body);
+      col.appendChild(card);
+      el.sensorGrid.appendChild(col);
+    }
+
+    initTooltips(el.sensorGrid);
   }
 
   function renderEvents() {
@@ -208,27 +477,39 @@
     el.eventList.textContent = "";
     if (state.events.length === 0) {
       const li = document.createElement("li");
-      li.className = "event-empty";
+      li.className = "list-group-item bg-transparent text-secondary small";
       li.textContent = "No events yet. Walk across the Wi-Fi path to trigger motion.";
       el.eventList.appendChild(li);
       return;
     }
 
-    const recent = state.events.slice(-40).reverse();
-    for (const ev of recent) {
+    const iconMap = {
+      MOTION_START: ["bi-exclamation-triangle-fill", "text-danger"],
+      MOTION_END: ["bi-check-circle-fill", "text-success"],
+      RECALIBRATED: ["bi-arrow-repeat", "text-info"],
+      BSSID_ROAM: ["bi-router-fill", "text-warning"],
+      MARKER: ["bi-bookmark-star-fill", "text-primary"],
+    };
+
+    for (const ev of state.events.slice(-50).reverse()) {
       const li = document.createElement("li");
-      li.className = `event-item ${ev.kind}`;
+      li.className = "list-group-item bg-transparent border-secondary-subtle py-2 px-2 small d-flex align-items-start gap-2";
+      const [ic, color] = iconMap[ev.kind] || ["bi-dot", "text-secondary"];
+      const iEl = document.createElement("i");
+      iEl.className = `bi ${ic} ${color} mt-1`;
+      const body = document.createElement("div");
       const tm = document.createElement("span");
-      tm.className = "event-time";
+      tm.className = "text-secondary font-monospace me-2";
       tm.textContent = (ev.timestamp || "").split("T")[1] || `${ev.elapsed_s}s`;
-      const msg = document.createElement("span");
-      msg.textContent = ev.message;
-      li.append(tm, msg);
+      const txt = document.createElement("span");
+      txt.textContent = ev.message;
+      body.append(tm, txt);
+      li.append(iEl, body);
       el.eventList.appendChild(li);
     }
   }
 
-  function drawChart(canvas, points, seriesIds) {
+  function drawChart(canvas, points, seriesIds, markers = []) {
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
@@ -242,13 +523,12 @@
 
     const W = rect.width;
     const H = rect.height;
-    const pad = { left: 48, right: 14, top: 16, bottom: 26 };
+    const pad = { left: 48, right: 16, top: 18, bottom: 26 };
     const plotW = Math.max(10, W - pad.left - pad.right);
     const plotH = Math.max(10, H - pad.top - pad.bottom);
 
     ctx.clearRect(0, 0, W, H);
 
-    // Compute Y bounds across all points
     let yMin = Infinity;
     let yMax = -Infinity;
     for (const pt of points) {
@@ -280,15 +560,14 @@
       points.length <= 1 ? pad.left + plotW : pad.left + (i / (points.length - 1)) * plotW;
     const toY = (v) => pad.top + ((yMax - v) / Math.max(1, yMax - yMin)) * plotH;
 
-    // Gridlines + Y-axis labels
+    // Horizontal gridlines
     ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
     ctx.fillStyle = "#94a3b8";
     ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.lineWidth = 1;
-    const steps = 4;
-    for (let k = 0; k <= steps; k++) {
-      const val = yMax - (k / steps) * (yMax - yMin);
-      const y = pad.top + (k / steps) * plotH;
+    for (let k = 0; k <= 4; k++) {
+      const val = yMax - (k / 4) * (yMax - yMin);
+      const y = pad.top + (k / 4) * plotH;
       ctx.beginPath();
       ctx.moveTo(pad.left, y);
       ctx.lineTo(pad.left + plotW, y);
@@ -296,28 +575,52 @@
       ctx.fillText(`${Math.round(val)}`, 8, y + 4);
     }
 
-    if (points.length === 0) {
+    if (points.length === 0 || seriesIds.length === 0) {
       ctx.fillStyle = "#64748b";
-      ctx.fillText("Waiting for samples…", pad.left + 12, pad.top + 24);
+      ctx.fillText("Waiting for selected sensor samples…", pad.left + 12, pad.top + 24);
       return;
     }
 
-    // Translucent red bands whenever any sensor is in MOTION
+    // Motion highlight bands
     const colW = points.length > 1 ? plotW / (points.length - 1) : 6;
     ctx.fillStyle = "rgba(239, 68, 68, 0.16)";
     for (let i = 0; i < points.length; i++) {
-      const hasMotion = seriesIds.some((sid) => points[i].byId[sid]?.state === "MOTION");
-      if (hasMotion) {
-        const x = toX(i) - colW / 2;
-        ctx.fillRect(Math.max(pad.left, x), pad.top, Math.max(2, colW + 1), plotH);
+      if (seriesIds.some((sid) => points[i].byId[sid]?.state === "MOTION")) {
+        ctx.fillRect(Math.max(pad.left, toX(i) - colW / 2), pad.top, Math.max(2, colW + 1), plotH);
       }
     }
 
-    // Draw baseline (dashed) then live RSSI (solid) per sensor
-    seriesIds.forEach((sid, idx) => {
-      const color = sensorColor(idx);
+    // User experiment markers (vertical dashed violet pins)
+    const firstElapsed = points[0].elapsed_s;
+    const lastElapsed = points[points.length - 1].elapsed_s;
+    if (
+      markers.length > 0 &&
+      typeof firstElapsed === "number" &&
+      typeof lastElapsed === "number" &&
+      lastElapsed > firstElapsed
+    ) {
+      for (const mk of markers) {
+        if (mk.elapsed_s < firstElapsed || mk.elapsed_s > lastElapsed) continue;
+        const frac = (mk.elapsed_s - firstElapsed) / (lastElapsed - firstElapsed);
+        const mx = pad.left + frac * plotW;
+        ctx.save();
+        ctx.strokeStyle = "#a78bfa";
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(mx, pad.top);
+        ctx.lineTo(mx, pad.top + plotH);
+        ctx.stroke();
+        ctx.fillStyle = "#c4b5fd";
+        ctx.fillText(mk.note.slice(0, 18), Math.min(mx + 4, pad.left + plotW - 90), pad.top + 12);
+        ctx.restore();
+      }
+    }
 
-      // Dashed baseline
+    // Draw dashed baselines & solid RSSI waveforms
+    for (const sid of seriesIds) {
+      const color = sensorColor(sid);
+
       ctx.save();
       ctx.strokeStyle = color;
       ctx.globalAlpha = 0.45;
@@ -343,10 +646,9 @@
       ctx.stroke();
       ctx.restore();
 
-      // Solid RSSI waveform
       ctx.save();
       ctx.strokeStyle = color;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.3;
       ctx.lineJoin = "round";
       ctx.beginPath();
       started = false;
@@ -367,54 +669,394 @@
       }
       ctx.stroke();
       ctx.restore();
-    });
+    }
 
-    // X-axis elapsed timestamps (start, mid, end)
-    ctx.fillStyle = "#94a3b8";
-    const first = points[0];
-    const last = points[points.length - 1];
-    if (typeof first.elapsed_s === "number" && typeof last.elapsed_s === "number") {
-      ctx.fillText(`${first.elapsed_s.toFixed(0)}s`, pad.left, H - 7);
-      const midTxt = `${((first.elapsed_s + last.elapsed_s) / 2).toFixed(0)}s`;
-      ctx.fillText(midTxt, pad.left + plotW / 2 - 12, H - 7);
-      const endTxt = `${last.elapsed_s.toFixed(0)}s`;
-      ctx.fillText(endTxt, pad.left + plotW - 28, H - 7);
+    if (typeof firstElapsed === "number" && typeof lastElapsed === "number") {
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillText(`${firstElapsed.toFixed(0)}s`, pad.left, H - 7);
+      ctx.fillText(`${((firstElapsed + lastElapsed) / 2).toFixed(0)}s`, pad.left + plotW / 2 - 12, H - 7);
+      ctx.fillText(`${lastElapsed.toFixed(0)}s`, pad.left + plotW - 28, H - 7);
     }
   }
 
-  function normalizeLiveTick(tick) {
+  function renderNetworkCard(card) {
+    if (!card) return;
+    state.networkCard = card;
+
+    el.nicStickersInline.textContent = "";
+    el.nicModalStickers.textContent = "";
+    for (const st of card.stickers || []) {
+      el.nicStickersInline.appendChild(createStickerBadge(st));
+      el.nicModalStickers.appendChild(createStickerBadge(st));
+    }
+
+    const summaryRows = [
+      ["Interface / MAC", `${card.interface || "--"} · ${card.mac_address || "--"}`],
+      ["IPv4 / Gateway", `${card.ipv4 || "--"} → ${card.gateway_ip || "--"}`],
+      ["SSID / Band", `${card.ssid || "--"} (${card.band || "--"}${card.channel ? ` · Ch ${card.channel}` : ""})`],
+      ["TX / RX Bitrate", `${card.tx_bitrate_mbps ?? "--"} / ${card.rx_bitrate_mbps ?? "--"} Mbps`],
+      ["TX Retries / Failed", `${card.tx_retries ?? "--"} / ${card.tx_failed ?? "--"}`],
+    ];
+    el.nicSummaryBody.textContent = "";
+    for (const [k, v] of summaryRows) {
+      const tr = document.createElement("tr");
+      const td1 = document.createElement("td");
+      td1.className = "text-secondary";
+      td1.textContent = k;
+      const td2 = document.createElement("td");
+      td2.className = "font-monospace text-end";
+      td2.textContent = v;
+      tr.append(td1, td2);
+      el.nicSummaryBody.appendChild(tr);
+    }
+
+    // Populate Full NIC Modal table
+    const fullRows = [
+      ["Chipset", card.chipset || "--"],
+      ["PCI ID", card.pci_id || "--"],
+      ["Kernel Driver", card.driver || "--"],
+      ["Interface", card.interface || "--"],
+      ["MAC Address", card.mac_address || "--"],
+      ["IPv4 / Subnet", `${card.ipv4 || "--"} (${card.subnet_cidr || "--"})`],
+      ["Default Gateway", card.gateway_ip || "--"],
+      ["Connected SSID", card.ssid || "--"],
+      ["Connected BSSID", card.bssid || "--"],
+      ["Frequency / Channel", `${card.freq_mhz ? `${card.freq_mhz} MHz` : "--"} · Ch ${card.channel ?? "--"} ${card.channel_width || ""}`],
+      ["TX Power", card.tx_power_dbm !== null && card.tx_power_dbm !== undefined ? `${card.tx_power_dbm} dBm` : "--"],
+      ["TX / RX Bitrate", `${card.tx_bitrate_mbps ?? "--"} / ${card.rx_bitrate_mbps ?? "--"} Mbps`],
+      ["TX Retries / Failed", `${card.tx_retries ?? "--"} / ${card.tx_failed ?? "--"}`],
+      ["Supported Modes", (card.supported_modes || []).join(", ") || "--"],
+      ["Monitor Mode", card.monitor_mode_supported ? "Supported (passive capture)" : "Not reported"],
+      ["Raw CSI Extraction", card.csi_capable ? "Potentially supported" : "Not exposed by stock driver (RSSI tier)"],
+    ];
+    el.nicModalTableBody.textContent = "";
+    for (const [k, v] of fullRows) {
+      const tr = document.createElement("tr");
+      const td1 = document.createElement("td");
+      td1.className = "text-secondary";
+      td1.textContent = k;
+      const td2 = document.createElement("td");
+      td2.className = "font-monospace text-end";
+      td2.textContent = v;
+      tr.append(td1, td2);
+      el.nicModalTableBody.appendChild(tr);
+    }
+
+    if (card.subnet_cidr) {
+      const port = window.location.port || "8765";
+      el.ufwHintCode.textContent = `sudo ufw allow from ${card.subnet_cidr} to any port ${port} proto tcp`;
+    }
+
+    initTooltips(el.nicStickersInline);
+    initTooltips(el.nicModalStickers);
+  }
+
+  function renderLanDevices(devices) {
+    const list = devices || [];
+    el.lanDeviceCount.textContent = String(list.length);
+    el.lanDevicesBody.textContent = "";
+
+    if (list.length === 0) {
+      el.lanDevicesBody.innerHTML =
+        '<tr><td colspan="5" class="text-center text-secondary py-3">No LAN hosts in neighbor table yet. Click Scan Subnet.</td></tr>';
+      return;
+    }
+
+    for (const d of list) {
+      const tr = document.createElement("tr");
+      const roleTd = document.createElement("td");
+      const roleBadge = document.createElement("span");
+      const roleVariant = d.is_gateway
+        ? "primary"
+        : d.is_local
+        ? "info"
+        : d.is_adb_phone
+        ? "warning"
+        : "secondary";
+      const roleIcon = d.is_gateway
+        ? "bi-router"
+        : d.is_local
+        ? "bi-laptop"
+        : d.is_adb_phone
+        ? "bi-phone"
+        : "bi-pc-display";
+      roleBadge.className = `badge text-bg-${roleVariant}`;
+      roleBadge.innerHTML = `<i class="bi ${roleIcon} me-1"></i>`;
+      roleBadge.appendChild(document.createTextNode(d.role));
+      roleTd.appendChild(roleBadge);
+
+      const ipTd = document.createElement("td");
+      ipTd.className = "font-monospace";
+      ipTd.textContent = d.ip;
+
+      const macTd = document.createElement("td");
+      macTd.className = "font-monospace text-secondary";
+      macTd.textContent = d.mac;
+
+      const ifTd = document.createElement("td");
+      ifTd.className = "font-monospace text-secondary";
+      ifTd.textContent = d.interface;
+
+      const stTd = document.createElement("td");
+      const stBadge = document.createElement("span");
+      stBadge.className =
+        d.state === "REACHABLE" || d.state === "LOCAL"
+          ? "badge text-bg-success"
+          : "badge text-bg-secondary";
+      stBadge.textContent = d.state;
+      stTd.appendChild(stBadge);
+
+      tr.append(roleTd, ipTd, macTd, ifTd, stTd);
+      el.lanDevicesBody.appendChild(tr);
+    }
+  }
+
+  function renderAdbDevicesModal(devs) {
+    el.adbDeviceList.textContent = "";
+    const list = devs || [];
+    if (list.length === 0) {
+      const li = document.createElement("li");
+      li.className = "list-group-item bg-transparent text-secondary";
+      li.textContent = "No online ADB devices detected right now.";
+      el.adbDeviceList.appendChild(li);
+      return;
+    }
+    for (const d of list) {
+      const li = document.createElement("li");
+      li.className = "list-group-item bg-transparent d-flex justify-content-between align-items-center";
+      const left = document.createElement("span");
+      left.className = "font-monospace";
+      left.textContent = d.serial;
+      const right = document.createElement("span");
+      right.className = d.transport === "tcp" ? "badge text-bg-info" : "badge text-bg-success";
+      right.textContent = `${d.transport.toUpperCase()}${d.model ? ` · ${d.model.replaceAll("_", " ")}` : ""}`;
+      li.append(left, right);
+      el.adbDeviceList.appendChild(li);
+    }
+  }
+
+  function renderNearbyAps(aps) {
+    const list = aps || [];
+    el.apCount.textContent = String(list.length);
+    el.nearbyApsBody.textContent = "";
+    if (list.length === 0) {
+      el.nearbyApsBody.innerHTML =
+        '<tr><td colspan="5" class="text-center text-secondary py-3">No APs returned. Click Scan Nearby APs to run a fresh scan.</td></tr>';
+      return;
+    }
+
+    for (const ap of list) {
+      const tr = document.createElement("tr");
+      const ssidTd = document.createElement("td");
+      ssidTd.textContent = ap.ssid;
+      if (ap.co_channel) {
+        const warn = document.createElement("span");
+        warn.className = "badge text-bg-warning ms-2";
+        warn.setAttribute("data-bs-toggle", "tooltip");
+        warn.setAttribute("data-bs-title", "Shares the exact same frequency/channel as your active Wi-Fi link");
+        warn.textContent = "Co-Channel";
+        ssidTd.appendChild(warn);
+      }
+
+      const sigTd = document.createElement("td");
+      sigTd.className = "font-monospace";
+      const pct = Math.max(5, Math.min(100, Math.round(((ap.rssi_dbm + 100) / 60) * 100)));
+      sigTd.textContent = `${ap.rssi_dbm} dBm`;
+      const bar = document.createElement("div");
+      bar.className = "progress mt-1";
+      bar.style.height = "4px";
+      const fill = document.createElement("div");
+      fill.className = pct > 60 ? "progress-bar bg-success" : pct > 35 ? "progress-bar bg-warning" : "progress-bar bg-danger";
+      fill.style.width = `${pct}%`;
+      bar.appendChild(fill);
+      sigTd.appendChild(bar);
+
+      const freqTd = document.createElement("td");
+      freqTd.className = "font-monospace";
+      freqTd.textContent = `${ap.freq_mhz} MHz`;
+
+      const srcTd = document.createElement("td");
+      srcTd.className = "text-secondary";
+      srcTd.textContent = ap.source;
+
+      const bssidTd = document.createElement("td");
+      bssidTd.className = "font-monospace text-secondary";
+      bssidTd.textContent = ap.bssid;
+
+      tr.append(ssidTd, sigTd, freqTd, srcTd, bssidTd);
+      el.nearbyApsBody.appendChild(tr);
+    }
+    initTooltips(el.nearbyApsBody);
+  }
+
+  async function refreshNetworkInventory(sweep = false) {
+    try {
+      const res = await fetch(`/api/network?sweep=${sweep ? "1" : "0"}`);
+      const data = await res.json();
+      renderNetworkCard(data.network_card);
+      renderLanDevices(data.lan_devices);
+      renderAdbDevicesModal(data.adb_devices);
+      if (sweep) showToast(`LAN scan complete: ${data.lan_devices.length} host(s) found`);
+    } catch (_) {
+      showToast("Failed to refresh network inventory");
+    }
+  }
+
+  async function scanNearbyAps() {
+    el.btnScanAps.disabled = true;
+    try {
+      const res = await fetch("/api/scan");
+      const data = await res.json();
+      renderNearbyAps(data.aps);
+      showToast(`Found ${(data.aps || []).length} nearby Wi-Fi AP(s)`);
+    } catch (_) {
+      showToast("Nearby AP scan failed");
+    } finally {
+      el.btnScanAps.disabled = false;
+    }
+  }
+
+  async function loadSessions() {
+    try {
+      const res = await fetch("/api/sessions");
+      const data = await res.json();
+      const sessions = data.sessions || [];
+      el.sessionsBody.textContent = "";
+
+      if (sessions.length === 0) {
+        el.sessionsBody.innerHTML =
+          '<tr><td colspan="3" class="text-center text-secondary py-3">No CSV logs saved yet.</td></tr>';
+        return;
+      }
+
+      for (const s of sessions) {
+        const tr = document.createElement("tr");
+        const nameTd = document.createElement("td");
+        const nm = document.createElement("div");
+        nm.className = "font-monospace";
+        nm.textContent = s.filename;
+        const sub = document.createElement("small");
+        sub.className = "text-secondary";
+        sub.textContent = `${Math.max(1, Math.round(s.size_bytes / 1024))} KB · ${s.modified_iso.replace("T", " ")}`;
+        nameTd.append(nm, sub);
+
+        const sensTd = document.createElement("td");
+        for (const sid of s.sensor_ids || []) {
+          const b = document.createElement("span");
+          b.className = "badge text-bg-secondary me-1";
+          b.textContent = sid;
+          sensTd.appendChild(b);
+        }
+
+        const actTd = document.createElement("td");
+        actTd.className = "text-end text-nowrap";
+        const inspectBtn = document.createElement("button");
+        inspectBtn.type = "button";
+        inspectBtn.className = "btn btn-sm btn-outline-info me-1";
+        inspectBtn.innerHTML = '<i class="bi bi-graph-up"></i>';
+        inspectBtn.setAttribute("data-bs-toggle", "tooltip");
+        inspectBtn.setAttribute("data-bs-title", "Open recorded waveform in modal");
+        inspectBtn.addEventListener("click", () => openReplayModal(s.filename));
+
+        const dlLink = document.createElement("a");
+        dlLink.className = "btn btn-sm btn-outline-secondary";
+        dlLink.href = `/api/sessions/${encodeURIComponent(s.filename)}/download`;
+        dlLink.download = s.filename;
+        dlLink.innerHTML = '<i class="bi bi-download"></i>';
+        dlLink.setAttribute("data-bs-toggle", "tooltip");
+        dlLink.setAttribute("data-bs-title", "Download raw CSV");
+
+        actTd.append(inspectBtn, dlLink);
+        tr.append(nameTd, sensTd, actTd);
+        el.sessionsBody.appendChild(tr);
+      }
+      initTooltips(el.sessionsBody);
+    } catch (_) {
+      // Ignore transient errors
+    }
+  }
+
+  async function openReplayModal(filename) {
+    el.replayModalLabel.textContent = `Session Replay — ${filename}`;
+    el.replayDownloadBtn.href = `/api/sessions/${encodeURIComponent(filename)}/download`;
+    el.replayDownloadBtn.download = filename;
+
+    const modalEl = document.getElementById("replayModal");
+    const modal = window.bootstrap ? window.bootstrap.Modal.getOrCreateInstance(modalEl) : null;
+    if (modal) modal.show();
+
+    const res = await fetch(`/api/sessions/${encodeURIComponent(filename)}`);
+    const data = await res.json();
+    const pts = (data.points || []).map((p) => ({
+      elapsed_s: p.elapsed_s,
+      byId: p.sensors || {},
+    }));
+    const sids = data.sensor_ids || [];
+    for (const sid of sids) {
+      if (!state.sensorOrder.includes(sid)) state.sensorOrder.push(sid);
+    }
+    state.replayData = { pts, sids };
+
+    el.replayLegend.textContent = "";
+    for (const sid of sids) {
+      const chip = document.createElement("span");
+      chip.className = "small d-inline-flex align-items-center";
+      const sw = document.createElement("span");
+      sw.className = "legend-swatch";
+      sw.style.backgroundColor = sensorColor(sid);
+      chip.append(sw, document.createTextNode(sid));
+      el.replayLegend.appendChild(chip);
+    }
+    el.replayMeta.textContent = `Plotted ${pts.length} samples (${data.total_rows} total rows) from ${data.filename}`;
+    setTimeout(() => drawChart(el.replayChart, pts, sids), 180);
+  }
+
+  function normalizeTick(tick) {
     const byId = {};
     for (const s of tick.sensors || []) {
       byId[s.sensor_id] = s;
+      if (!state.sensorOrder.includes(s.sensor_id)) state.sensorOrder.push(s.sensor_id);
     }
     return { elapsed_s: tick.elapsed_s, byId, raw: tick };
   }
 
+  function redrawLive() {
+    if (state.history.length > 0) {
+      const latest = state.history[state.history.length - 1].raw;
+      renderBanner(latest);
+      renderSensors(latest.sensors);
+    }
+    drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
+    renderHeatmap();
+  }
+
   function handleTick(tick) {
-    updateSensorOrder(tick.sensors);
     if (tick.latest_event) {
       state.events.push(tick.latest_event);
-      if (state.events.length > 100) state.events.shift();
-      if (tick.latest_event.kind === "MOTION_START") {
-        playAlertBeep();
-      }
+      if (state.events.length > 120) state.events.shift();
+      if (tick.latest_event.kind === "MOTION_START") playAlertBeep();
       renderEvents();
     }
+    if (tick.kpis) renderKpis(tick.kpis);
     if (!state.paused) {
-      state.history.push(normalizeLiveTick(tick));
+      state.history.push(normalizeTick(tick));
       if (state.history.length > MAX_POINTS) state.history.shift();
-      renderBanner(tick);
-      renderSensors(tick.sensors);
-      drawChart(el.signalChart, state.history, state.sensorOrder);
+      redrawLive();
     }
   }
 
   function applyInit(status) {
-    const modeLabel = (status.mode || "auto").toUpperCase();
-    el.modeSubtitle.textContent = `${modeLabel} mode · ${status.log_file ? `logging to ${status.log_file}` : "logging disabled"}`;
-    if (status.lan_ip) {
-      el.lanHint.textContent = `Phone LAN URL: http://${status.lan_ip}:${status.port}`;
-    }
+    el.modeBadge.textContent = `${(status.mode || "auto").toUpperCase()} MODE`;
+    state.sensorStickers = status.sensor_stickers || {};
+    state.markers = status.markers || [];
+    state.events = (status.events || []).slice(-120);
+
+    const lanUrl = status.lan_ip
+      ? `http://${status.lan_ip}:${status.port}`
+      : window.location.origin;
+    state.lanUrl = lanUrl;
+    el.lanUrlInline.textContent = lanUrl;
+    el.phoneUrlInput.value = lanUrl;
 
     if (status.thresholds) {
       el.deltaSlider.value = String(status.thresholds.delta_enter);
@@ -423,19 +1065,19 @@
       el.stdVal.textContent = `${Number(status.thresholds.std_enter).toFixed(1)} dB`;
     }
 
-    state.history = [];
-    for (const tick of (status.history || []).slice(-MAX_POINTS)) {
-      updateSensorOrder(tick.sensors);
-      state.history.push(normalizeLiveTick(tick));
-    }
-    state.events = (status.events || []).slice(-100);
-    renderEvents();
+    if (status.kpis) renderKpis(status.kpis);
+    if (status.network_card) renderNetworkCard(status.network_card);
+    if (status.lan_devices && status.lan_devices.length > 0) renderLanDevices(status.lan_devices);
+    if (status.nearby_aps && status.nearby_aps.length > 0) renderNearbyAps(status.nearby_aps);
 
+    state.history = (status.history || []).slice(-MAX_POINTS).map(normalizeTick);
+    renderEvents();
     if (status.latest) {
       renderBanner(status.latest);
       renderSensors(status.latest.sensors);
     }
-    drawChart(el.signalChart, state.history, state.sensorOrder);
+    drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
+    renderHeatmap();
   }
 
   function connectStream() {
@@ -444,22 +1086,30 @@
     state.evtSource = es;
 
     es.onopen = () => {
-      el.connDot.className = "brand-dot connected";
+      el.connDot.className = "conn-dot connected";
     };
-
     es.onerror = () => {
-      el.connDot.className = "brand-dot error";
+      el.connDot.className = "conn-dot error";
     };
-
     es.addEventListener("init", (e) => {
       try {
         applyInit(JSON.parse(e.data));
       } catch (_) {}
     });
-
     es.addEventListener("tick", (e) => {
       try {
         handleTick(JSON.parse(e.data));
+      } catch (_) {}
+    });
+    es.addEventListener("marker", (e) => {
+      try {
+        const mk = JSON.parse(e.data);
+        state.markers.push(mk);
+        if (mk.event) {
+          state.events.push(mk.event);
+          renderEvents();
+        }
+        drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
       } catch (_) {}
     });
   }
@@ -474,78 +1124,59 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ delta_enter: delta, std_enter: std }),
     });
+    showToast(`Thresholds updated (Δ ${delta.toFixed(1)} dB, σ ${std.toFixed(1)} dB)`);
   }
 
-  async function loadSessionList() {
-    const res = await fetch("/api/sessions");
-    const data = await res.json();
-    const sessions = data.sessions || [];
-    el.sessionSelect.textContent = "";
-
-    if (sessions.length === 0) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "No CSV logs recorded yet";
-      el.sessionSelect.appendChild(opt);
-      el.btnDownloadCsv.href = "#";
-      el.replayMeta.textContent = "Run a live capture first to generate logs.";
-      return;
-    }
-
-    for (const s of sessions) {
-      const opt = document.createElement("option");
-      opt.value = s.filename;
-      opt.textContent = `${s.filename} (${Math.round(s.size_bytes / 1024)} KB · ${s.sensor_ids.join(", ")})`;
-      el.sessionSelect.appendChild(opt);
-    }
-    await loadReplaySession(sessions[0].filename);
-  }
-
-  async function loadReplaySession(filename) {
-    if (!filename) return;
-    el.btnDownloadCsv.href = `/api/sessions/${encodeURIComponent(filename)}/download`;
-    el.btnDownloadCsv.download = filename;
-
-    const res = await fetch(`/api/sessions/${encodeURIComponent(filename)}`);
-    const data = await res.json();
-    const pts = (data.points || []).map((p) => ({
-      elapsed_s: p.elapsed_s,
-      byId: p.sensors || {},
-    }));
-    const sids = data.sensor_ids || [];
-    state.replayData = { pts, sids };
-
-    el.replayLegend.textContent = "";
-    sids.forEach((sid, idx) => {
-      const chip = document.createElement("span");
-      chip.className = "legend-item";
-      const sw = document.createElement("span");
-      sw.className = "legend-swatch";
-      sw.style.background = sensorColor(idx);
-      const tx = document.createElement("span");
-      tx.textContent = sid;
-      chip.append(sw, tx);
-      el.replayLegend.appendChild(chip);
+  async function submitMarker(note) {
+    await fetch("/api/marker", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note }),
     });
-
-    el.replayMeta.textContent = `Showing ${pts.length} plotted points (${data.total_rows} total rows) from ${data.filename}`;
-    drawChart(el.replayChart, pts, sids);
+    showToast(`Marker added: ${note}`);
   }
 
-  // Event bindings
+  async function copyText(text, label) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`Copied ${label}`);
+    } catch (_) {
+      showToast(text);
+    }
+  }
+
+  // Bind UI controls
+  el.viewFilterGroup.querySelectorAll("button[data-view]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.viewFilter = btn.getAttribute("data-view") || "all";
+      el.viewFilterGroup.querySelectorAll("button").forEach((b) => {
+        const isMe = b === btn;
+        b.classList.toggle("btn-primary", isMe);
+        b.classList.toggle("active", isMe);
+        b.classList.toggle("btn-outline-secondary", !isMe);
+      });
+      redrawLive();
+    });
+  });
+
   el.btnRecalibrate.addEventListener("click", async () => {
     await fetch("/api/recalibrate", { method: "POST" });
+    showToast("Recalibrating resting baselines…");
   });
 
   el.btnPause.addEventListener("click", () => {
     state.paused = !state.paused;
-    el.btnPause.textContent = state.paused ? "Resume Graph" : "Pause Graph";
+    el.btnPause.innerHTML = state.paused
+      ? '<i class="bi bi-play-fill me-1"></i>Resume'
+      : '<i class="bi bi-pause-fill me-1"></i>Pause';
   });
 
   el.btnSound.addEventListener("click", () => {
     state.soundEnabled = !state.soundEnabled;
-    el.btnSound.textContent = state.soundEnabled ? "Sound Alert: ON" : "Sound Alert: OFF";
-    el.btnSound.classList.toggle("btn-active-alert", state.soundEnabled);
+    el.btnSound.className = state.soundEnabled ? "btn btn-sm btn-danger" : "btn btn-sm btn-outline-secondary";
+    el.btnSound.innerHTML = state.soundEnabled
+      ? '<i class="bi bi-volume-up-fill me-1"></i>Alert: ON'
+      : '<i class="bi bi-volume-mute me-1"></i>Alert: OFF';
     if (state.soundEnabled) playAlertBeep();
   });
 
@@ -559,32 +1190,45 @@
   });
   el.stdSlider.addEventListener("change", postConfig);
 
-  el.tabLive.addEventListener("click", () => {
-    el.tabLive.classList.add("active");
-    el.tabReplay.classList.remove("active");
-    el.liveView.classList.remove("hidden");
-    el.replayView.classList.add("hidden");
-    drawChart(el.signalChart, state.history, state.sensorOrder);
+  document.querySelectorAll(".quick-marker").forEach((btn) => {
+    btn.addEventListener("click", () => submitMarker(btn.getAttribute("data-note") || "Marker"));
   });
 
-  el.tabReplay.addEventListener("click", async () => {
-    el.tabReplay.classList.add("active");
-    el.tabLive.classList.remove("active");
-    el.replayView.classList.remove("hidden");
-    el.liveView.classList.add("hidden");
-    await loadSessionList();
+  el.markerForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const note = el.markerNoteInput.value.trim();
+    if (!note) return;
+    await submitMarker(note);
+    el.markerNoteInput.value = "";
+    if (window.bootstrap) {
+      window.bootstrap.Modal.getOrCreateInstance(document.getElementById("markerModal")).hide();
+    }
   });
 
-  el.btnRefreshSessions.addEventListener("click", loadSessionList);
-  el.sessionSelect.addEventListener("change", (e) => loadReplaySession(e.target.value));
+  el.btnCopyLanInline.addEventListener("click", () => copyText(state.lanUrl, "Phone LAN URL"));
+  el.btnCopyPhoneUrl.addEventListener("click", () => copyText(el.phoneUrlInput.value, "Phone LAN URL"));
+  el.btnCopyUfw.addEventListener("click", () => copyText(el.ufwHintCode.textContent, "UFW command"));
 
-  window.addEventListener("resize", () => {
-    if (!el.liveView.classList.contains("hidden")) {
-      drawChart(el.signalChart, state.history, state.sensorOrder);
-    } else if (state.replayData) {
+  el.btnRefreshNic.addEventListener("click", () => refreshNetworkInventory(false));
+  el.btnRefreshLan.addEventListener("click", () => refreshNetworkInventory(false));
+  el.btnSweepLan.addEventListener("click", () => refreshNetworkInventory(true));
+  el.btnScanAps.addEventListener("click", scanNearbyAps);
+  el.btnRefreshSessions.addEventListener("click", loadSessions);
+
+  document.getElementById("replayModal").addEventListener("shown.bs.modal", () => {
+    if (state.replayData) {
       drawChart(el.replayChart, state.replayData.pts, state.replayData.sids);
     }
   });
 
+  window.addEventListener("resize", () => {
+    drawChart(el.signalChart, state.history, visibleSensorIds(), state.markers);
+    if (state.replayData) drawChart(el.replayChart, state.replayData.pts, state.replayData.sids);
+  });
+
+  // Boot
+  initTooltips(document);
   connectStream();
+  refreshNetworkInventory(false);
+  loadSessions();
 })();

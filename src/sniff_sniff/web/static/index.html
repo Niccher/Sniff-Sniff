@@ -1,119 +1,535 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sniff Sniff — Wi-Fi RSSI Motion Monitor</title>
+  <title>Sniff Sniff — Wi-Fi RSSI Motion &amp; Network Monitor</title>
+  <link rel="stylesheet" href="/vendor/bootstrap/bootstrap.min.css" />
+  <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-dot" id="connDot" title="Stream status"></div>
+  <!-- Single-Page Sticky Navigation Bar -->
+  <nav class="navbar navbar-expand-lg border-bottom border-secondary-subtle sticky-top sniff-navbar">
+    <div class="container-fluid px-3 px-lg-4">
+      <div class="d-flex align-items-center gap-2">
+        <span class="conn-dot" id="connDot" data-bs-toggle="tooltip" data-bs-title="SSE live stream status"></span>
+        <span class="navbar-brand fw-bold mb-0 h1 d-flex align-items-center gap-2">
+          <i class="bi bi-broadcast-pin text-info"></i>
+          <span>Sniff Sniff</span>
+        </span>
+        <span class="badge rounded-pill text-bg-info text-uppercase" id="modeBadge">CONNECTING</span>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-2 mt-2 mt-lg-0">
+        <!-- Sensor View Filter: All / Laptop Only / Phone Only -->
+        <div class="btn-group btn-group-sm" role="group" aria-label="Sensor view filter" id="viewFilterGroup">
+          <button type="button" class="btn btn-primary active" data-view="all"
+                  data-bs-toggle="tooltip" data-bs-title="Show all active RF receivers">
+            <i class="bi bi-layers me-1"></i>All
+          </button>
+          <button type="button" class="btn btn-outline-secondary" data-view="laptop"
+                  data-bs-toggle="tooltip" data-bs-title="Focus live graph and cards on Laptop Wi-Fi card only">
+            <i class="bi bi-laptop me-1"></i>Laptop Only
+          </button>
+          <button type="button" class="btn btn-outline-secondary" data-view="phone"
+                  data-bs-toggle="tooltip" data-bs-title="Focus live graph and cards on Android Phone (ADB) only">
+            <i class="bi bi-phone me-1"></i>Phone Only
+          </button>
+        </div>
+
+        <button class="btn btn-sm btn-outline-info" type="button"
+                data-bs-toggle="modal" data-bs-target="#phoneConnectModal">
+          <i class="bi bi-qr-code me-1"></i>Phone Access
+        </button>
+
+        <button class="btn btn-sm btn-outline-secondary" type="button"
+                data-bs-toggle="modal" data-bs-target="#nicModal">
+          <i class="bi bi-motherboard me-1"></i>NIC Details
+        </button>
+
+        <button class="btn btn-sm btn-outline-secondary" type="button" id="btnHelpPopover"
+                data-bs-toggle="popover" data-bs-placement="bottom" data-bs-trigger="focus"
+                data-bs-title="How Wi-Fi RSSI Sensing Works"
+                data-bs-content="Human movement across the Fresnel zone between your router and laptop/phone attenuates and scatters 2.4/5 GHz waves, causing 2–10 dB RSSI shifts. Solid lines show live RSSI, dashed lines show the adaptive baseline, and red bands mark detected motion.">
+          <i class="bi bi-question-circle"></i>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Main Single-Page Container -->
+  <main class="container-fluid px-3 px-lg-4 py-3 sniff-container">
+
+    <!-- 1. Room Activity Banner + Session KPI Summary -->
+    <section class="card sniff-banner state-offline mb-3" id="roomBanner">
+      <div class="card-body">
+        <div class="row align-items-center g-3">
+          <div class="col-12 col-md-7">
+            <div class="text-uppercase small text-secondary fw-semibold tracking-wide">
+              <i class="bi bi-radar me-1"></i>Room Activity Status
+            </div>
+            <div class="d-flex align-items-baseline gap-3 mt-1">
+              <h2 class="fw-bolder mb-0" id="roomStateText">WAITING</h2>
+              <span class="badge text-bg-secondary" id="activeFilterNote">All Receivers</span>
+            </div>
+            <p class="text-secondary small mb-0 mt-1" id="roomDetail">
+              Waiting for live Wi-Fi RSSI telemetry…
+            </p>
+          </div>
+          <div class="col-12 col-md-5">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="small text-secondary text-uppercase fw-semibold">Disturbance Intensity</span>
+              <span class="fs-4 fw-bold font-monospace" id="intensityValue">0%</span>
+            </div>
+            <div class="progress sniff-progress" role="progressbar" aria-label="Motion intensity">
+              <div class="progress-bar intensity-gradient" id="intensityBar" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- KPI Summary Strip -->
+        <div class="row row-cols-2 row-cols-sm-3 row-cols-lg-5 g-2 mt-3 pt-3 border-top border-secondary-subtle">
+          <div class="col">
+            <div class="kpi-tile" data-bs-toggle="tooltip" data-bs-title="Elapsed duration of the current monitoring session">
+              <span class="kpi-label"><i class="bi bi-clock-history me-1"></i>Uptime</span>
+              <strong class="kpi-val font-monospace" id="kpiUptime">0.0s</strong>
+            </div>
+          </div>
+          <div class="col">
+            <div class="kpi-tile" data-bs-toggle="tooltip" data-bs-title="Total distinct MOTION_START triggers across active sensors">
+              <span class="kpi-label"><i class="bi bi-lightning-charge me-1"></i>Motion Events</span>
+              <strong class="kpi-val font-monospace" id="kpiEvents">0</strong>
+            </div>
+          </div>
+          <div class="col">
+            <div class="kpi-tile" data-bs-toggle="tooltip" data-bs-title="Percentage of total samples classified as MOTION">
+              <span class="kpi-label"><i class="bi bi-activity me-1"></i>Active Time</span>
+              <strong class="kpi-val font-monospace" id="kpiActivePct">0.0%</strong>
+            </div>
+          </div>
+          <div class="col">
+            <div class="kpi-tile" data-bs-toggle="tooltip" data-bs-title="Largest RSSI deviation from baseline recorded this session">
+              <span class="kpi-label"><i class="bi bi-graph-down-arrow me-1"></i>Peak Shift (Δ)</span>
+              <strong class="kpi-val font-monospace" id="kpiPeakDelta">0.0 dB</strong>
+            </div>
+          </div>
+          <div class="col">
+            <div class="kpi-tile" data-bs-toggle="tooltip" data-bs-title="Running average signal strength across receivers">
+              <span class="kpi-label"><i class="bi bi-reception-4 me-1"></i>Avg Signal</span>
+              <strong class="kpi-val font-monospace" id="kpiAvgFloor">-- dBm</strong>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Live Waveform Chart + 5-Min Activity Heatmap Strip -->
+    <section class="card sniff-card mb-3">
+      <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
         <div>
-          <h1>Sniff Sniff</h1>
-          <p class="subtitle" id="modeSubtitle">Connecting to local RF stream…</p>
+          <h5 class="card-title mb-0 d-flex align-items-center gap-2">
+            <i class="bi bi-soundwave text-info"></i>
+            <span>Live Wi-Fi RSSI Waveform</span>
+          </h5>
+          <small class="text-secondary">
+            Solid = RSSI (dBm) · Dashed = adaptive baseline · Red band = MOTION · Violet pin = Marker
+          </small>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <div class="d-flex flex-wrap gap-2 me-2" id="chartLegend"></div>
+          <button class="btn btn-sm btn-primary" id="btnRecalibrate" type="button"
+                  data-bs-toggle="tooltip" data-bs-title="Reset rolling baselines and re-learn current room stillness">
+            <i class="bi bi-arrow-clockwise me-1"></i>Recalibrate
+          </button>
+          <button class="btn btn-sm btn-outline-info" type="button"
+                  data-bs-toggle="modal" data-bs-target="#markerModal">
+            <i class="bi bi-bookmark-plus me-1"></i>Mark Event
+          </button>
+          <button class="btn btn-sm btn-outline-secondary" id="btnPause" type="button">
+            <i class="bi bi-pause-fill me-1"></i>Pause
+          </button>
+          <button class="btn btn-sm btn-outline-secondary" id="btnSound" type="button"
+                  data-bs-toggle="tooltip" data-bs-title="Play an audible Web Audio beep whenever motion starts">
+            <i class="bi bi-volume-mute me-1"></i>Alert: OFF
+          </button>
         </div>
       </div>
-      <div class="topbar-actions">
-        <button class="tab-btn active" id="tabLive" type="button">Live</button>
-        <button class="tab-btn" id="tabReplay" type="button">Saved Logs</button>
-      </div>
-    </header>
-
-    <main id="liveView">
-      <section class="room-banner state-offline" id="roomBanner">
-        <div class="room-banner-main">
-          <div>
-            <span class="eyebrow">Room Activity</span>
-            <h2 id="roomStateText">WAITING</h2>
-            <p class="banner-detail" id="roomDetail">Waiting for initial Wi-Fi RSSI samples…</p>
-          </div>
-          <div class="intensity-box">
-            <span class="eyebrow">Intensity</span>
-            <strong id="intensityValue">0%</strong>
-          </div>
-        </div>
-        <div class="intensity-track">
-          <div class="intensity-fill" id="intensityBar" style="width: 0%"></div>
-        </div>
-      </section>
-
-      <section class="card chart-card">
-        <div class="card-header">
-          <div>
-            <h3>Live RSSI Waveform</h3>
-            <span class="muted">Solid = RSSI (dBm) · Dashed = adaptive baseline · Red band = MOTION</span>
-          </div>
-          <div class="legend" id="chartLegend"></div>
-        </div>
+      <div class="card-body">
         <div class="canvas-wrap">
           <canvas id="signalChart" aria-label="Live Wi-Fi RSSI waveform chart"></canvas>
         </div>
-      </section>
 
-      <section class="sensor-grid" id="sensorGrid"></section>
+        <!-- Activity Heatmap Strip -->
+        <div class="mt-3">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <small class="text-secondary fw-semibold">
+              <i class="bi bi-bar-chart-steps me-1"></i>Recent Activity Strip
+            </small>
+            <small class="text-secondary">
+              <span class="heat-key heat-still"></span>Still
+              <span class="heat-key heat-motion ms-2"></span>Motion
+              <span class="heat-key heat-calibrating ms-2"></span>Calibrating
+            </small>
+          </div>
+          <div class="heatmap-strip" id="heatmapStrip" aria-label="Recent room motion timeline"></div>
+        </div>
+      </div>
+    </section>
 
-      <section class="controls-grid">
-        <div class="card">
-          <h3>Controls</h3>
-          <div class="button-row">
-            <button class="btn btn-primary" id="btnRecalibrate" type="button">Recalibrate Baseline</button>
-            <button class="btn" id="btnPause" type="button">Pause Graph</button>
-            <button class="btn" id="btnSound" type="button">Sound Alert: OFF</button>
-          </div>
-          <div class="slider-group">
-            <label for="deltaSlider">
-              <span>Delta Threshold (Δ)</span>
-              <strong id="deltaVal">2.5 dB</strong>
-            </label>
-            <input id="deltaSlider" type="range" min="1.0" max="10.0" step="0.5" value="2.5" />
-          </div>
-          <div class="slider-group">
-            <label for="stdSlider">
-              <span>Jitter Threshold (σ)</span>
-              <strong id="stdVal">1.2 dB</strong>
-            </label>
-            <input id="stdSlider" type="range" min="0.4" max="5.0" step="0.1" value="1.2" />
-          </div>
-          <p class="hint" id="lanHint"></p>
-        </div>
+    <!-- 3. Sensor Cards with Hardware Stickers (Laptop Wi-Fi Card + Phone) -->
+    <section class="row g-3 mb-3" id="sensorGrid"></section>
 
-        <div class="card">
-          <div class="card-header">
-            <h3>Motion &amp; Baseline Events</h3>
-            <span class="muted" id="eventCount">0 events</span>
+    <!-- 4. Sensitivity Controls + Live Event Timeline -->
+    <section class="row g-3 mb-3">
+      <div class="col-12 col-lg-5">
+        <div class="card sniff-card h-100">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <h6 class="mb-0"><i class="bi bi-sliders text-info me-2"></i>Detection Controls &amp; Quick Markers</h6>
+            <button class="btn btn-sm btn-link text-secondary p-0" type="button"
+                    data-bs-toggle="popover" data-bs-placement="left" data-bs-trigger="focus"
+                    data-bs-title="Threshold Tuning Tips"
+                    data-bs-content="Delta (Δ) triggers when signal drops or rises sharply from baseline. Jitter (σ) triggers when multipath scattering causes rapid fluctuation. Higher values reduce false alarms; lower values catch subtler motion.">
+              <i class="bi bi-info-circle"></i>
+            </button>
           </div>
-          <ul class="event-list" id="eventList">
-            <li class="event-empty">No events yet. Walk across the Wi-Fi path to trigger motion.</li>
-          </ul>
-        </div>
-      </section>
-    </main>
+          <div class="card-body">
+            <div class="mb-3">
+              <label for="deltaSlider" class="form-label d-flex justify-content-between small mb-1">
+                <span>Delta Threshold (Δ)</span>
+                <strong class="font-monospace text-info" id="deltaVal">2.5 dB</strong>
+              </label>
+              <input id="deltaSlider" class="form-range" type="range" min="1.0" max="10.0" step="0.5" value="2.5" />
+            </div>
 
-    <main id="replayView" class="hidden">
-      <section class="card">
-        <div class="card-header">
-          <div>
-            <h3>Recorded Sessions</h3>
-            <span class="muted">Inspect or download CSV logs recorded under <code>logs/</code></span>
+            <div class="mb-3">
+              <label for="stdSlider" class="form-label d-flex justify-content-between small mb-1">
+                <span>Jitter Threshold (σ)</span>
+                <strong class="font-monospace text-info" id="stdVal">1.2 dB</strong>
+              </label>
+              <input id="stdSlider" class="form-range" type="range" min="0.4" max="5.0" step="0.1" value="1.2" />
+            </div>
+
+            <div class="mb-3">
+              <div class="small text-secondary mb-2">Quick Experiment Markers:</div>
+              <div class="d-flex flex-wrap gap-2">
+                <button class="btn btn-sm btn-outline-secondary quick-marker" data-note="Walked past laptop" type="button">
+                  <i class="bi bi-bookmark me-1"></i>Laptop pass
+                </button>
+                <button class="btn btn-sm btn-outline-secondary quick-marker" data-note="Walked past phone" type="button">
+                  <i class="bi bi-bookmark me-1"></i>Phone pass
+                </button>
+                <button class="btn btn-sm btn-outline-secondary quick-marker" data-note="Door opened" type="button">
+                  <i class="bi bi-door-open me-1"></i>Door opened
+                </button>
+              </div>
+            </div>
+
+            <div class="p-2 rounded bg-body-tertiary border border-secondary-subtle d-flex justify-content-between align-items-center gap-2">
+              <div class="small text-truncate">
+                <i class="bi bi-phone text-warning me-1"></i>
+                <span class="text-secondary">Phone URL:</span>
+                <code id="lanUrlInline">http://127.0.0.1:8765</code>
+              </div>
+              <button class="btn btn-sm btn-outline-info flex-shrink-0" id="btnCopyLanInline" type="button"
+                      data-bs-toggle="tooltip" data-bs-title="Copy LAN URL to open on your phone">
+                <i class="bi bi-clipboard"></i>
+              </button>
+            </div>
           </div>
-          <button class="btn" id="btnRefreshSessions" type="button">Refresh</button>
         </div>
-        <div class="replay-picker">
-          <select id="sessionSelect" aria-label="Select recorded CSV session"></select>
-          <a class="btn btn-primary" id="btnDownloadCsv" href="#" download>Download CSV</a>
+      </div>
+
+      <div class="col-12 col-lg-7">
+        <div class="card sniff-card h-100">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <h6 class="mb-0"><i class="bi bi-journal-text text-info me-2"></i>Live Motion &amp; Bookmark Timeline</h6>
+            <span class="badge rounded-pill text-bg-secondary" id="eventCount">0 events</span>
+          </div>
+          <div class="card-body p-2">
+            <ul class="list-group list-group-flush sniff-event-list" id="eventList">
+              <li class="list-group-item bg-transparent text-secondary small">
+                No events yet. Walk across the Wi-Fi path to trigger motion.
+              </li>
+            </ul>
+          </div>
         </div>
-        <div class="canvas-wrap">
-          <canvas id="replayChart" aria-label="Recorded session RSSI waveform"></canvas>
+      </div>
+    </section>
+
+    <!-- 5. Network Card Summary + Available Devices on Network -->
+    <section class="row g-3 mb-3">
+      <div class="col-12 col-xl-5">
+        <div class="card sniff-card h-100">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <h6 class="mb-0"><i class="bi bi-pci-card-network text-info me-2"></i>Laptop Network Card</h6>
+            <div class="d-flex gap-2">
+              <button class="btn btn-sm btn-outline-secondary" id="btnRefreshNic" type="button"
+                      data-bs-toggle="tooltip" data-bs-title="Re-query local NIC link and retry stats">
+                <i class="bi bi-arrow-repeat"></i>
+              </button>
+              <button class="btn btn-sm btn-outline-info" type="button"
+                      data-bs-toggle="modal" data-bs-target="#nicModal">
+                Full Specs
+              </button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="d-flex flex-wrap gap-1 mb-3" id="nicStickersInline"></div>
+            <div class="table-responsive">
+              <table class="table table-sm table-borderless align-middle mb-0 small sniff-kv-table">
+                <tbody id="nicSummaryBody">
+                  <tr><td class="text-secondary">Loading network card info…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
-        <div class="legend" id="replayLegend"></div>
-        <p class="hint" id="replayMeta">Select a saved session to inspect its waveform.</p>
-      </section>
-    </main>
+      </div>
+
+      <div class="col-12 col-xl-7">
+        <div class="card sniff-card h-100">
+          <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <h6 class="mb-0 d-inline"><i class="bi bi-hdd-network text-info me-2"></i>Available Devices on Network</h6>
+              <span class="badge rounded-pill text-bg-secondary ms-2" id="lanDeviceCount">0</span>
+            </div>
+            <div class="btn-group btn-group-sm">
+              <button class="btn btn-outline-secondary" id="btnRefreshLan" type="button"
+                      data-bs-toggle="tooltip" data-bs-title="Read current OS ARP/neighbor cache instantly">
+                <i class="bi bi-arrow-repeat me-1"></i>Refresh
+              </button>
+              <button class="btn btn-outline-info" id="btnSweepLan" type="button"
+                      data-bs-toggle="tooltip" data-bs-title="Send polite UDP probes across /24 subnet to discover sleeping LAN devices">
+                <i class="bi bi-search me-1"></i>Scan Subnet
+              </button>
+            </div>
+          </div>
+          <div class="card-body p-0">
+            <div class="table-responsive sniff-scroll-table">
+              <table class="table table-sm table-hover align-middle mb-0 small">
+                <thead class="table-dark sticky-top">
+                  <tr>
+                    <th>Role</th>
+                    <th>IP Address</th>
+                    <th>MAC Address</th>
+                    <th>Interface</th>
+                    <th>State</th>
+                  </tr>
+                </thead>
+                <tbody id="lanDevicesBody">
+                  <tr><td colspan="5" class="text-center text-secondary py-3">Click Refresh or Scan Subnet to inspect LAN hosts.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Nearby Wi-Fi Access Points + Saved CSV Session Logs -->
+    <section class="row g-3 mb-4">
+      <div class="col-12 col-xl-7">
+        <div class="card sniff-card h-100">
+          <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <h6 class="mb-0 d-inline"><i class="bi bi-wifi text-info me-2"></i>Nearby Wi-Fi Networks &amp; Channel Overlap</h6>
+              <span class="badge rounded-pill text-bg-secondary ms-2" id="apCount">0</span>
+            </div>
+            <button class="btn btn-sm btn-outline-info" id="btnScanAps" type="button"
+                    data-bs-toggle="tooltip" data-bs-title="Scan nearby 2.4/5 GHz routers via laptop and connected phone">
+              <i class="bi bi-radar me-1"></i>Scan Nearby APs
+            </button>
+          </div>
+          <div class="card-body p-0">
+            <div class="table-responsive sniff-scroll-table">
+              <table class="table table-sm table-hover align-middle mb-0 small">
+                <thead class="table-dark sticky-top">
+                  <tr>
+                    <th>SSID</th>
+                    <th>Signal</th>
+                    <th>Freq</th>
+                    <th>Source</th>
+                    <th>BSSID</th>
+                  </tr>
+                </thead>
+                <tbody id="nearbyApsBody">
+                  <tr><td colspan="5" class="text-center text-secondary py-3">Click <strong>Scan Nearby APs</strong> to inspect neighboring routers and co-channel congestion.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-12 col-xl-5">
+        <div class="card sniff-card h-100">
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <h6 class="mb-0"><i class="bi bi-file-earmark-spreadsheet text-info me-2"></i>Saved CSV Logs</h6>
+            <button class="btn btn-sm btn-outline-secondary" id="btnRefreshSessions" type="button"
+                    data-bs-toggle="tooltip" data-bs-title="Refresh recorded logs under logs/">
+              <i class="bi bi-arrow-repeat"></i>
+            </button>
+          </div>
+          <div class="card-body p-0">
+            <div class="table-responsive sniff-scroll-table">
+              <table class="table table-sm table-hover align-middle mb-0 small">
+                <thead class="table-dark sticky-top">
+                  <tr>
+                    <th>Session File</th>
+                    <th>Sensors</th>
+                    <th class="text-end">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="sessionsBody">
+                  <tr><td colspan="3" class="text-center text-secondary py-3">Loading saved sessions…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== MODALS FOR ADDITIONAL DATA ==================== -->
+
+  <!-- Modal 1: Full Network Card & Hardware Readiness Details -->
+  <div class="modal fade" id="nicModal" tabindex="-1" aria-labelledby="nicModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="nicModalLabel">
+            <i class="bi bi-motherboard text-info me-2"></i>Network Card &amp; RF Hardware Details
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="d-flex flex-wrap gap-2 mb-3" id="nicModalStickers"></div>
+          <div class="table-responsive">
+            <table class="table table-sm table-striped align-middle small">
+              <tbody id="nicModalTableBody"></tbody>
+            </table>
+          </div>
+          <div class="alert alert-secondary small mb-0">
+            <div class="fw-semibold mb-1"><i class="bi bi-shield-lock me-1"></i>LAN Firewall Hint (UFW)</div>
+            <div class="d-flex justify-content-between align-items-center gap-2">
+              <code id="ufwHintCode">sudo ufw allow from 192.168.100.0/24 to any port 8765 proto tcp</code>
+              <button class="btn btn-sm btn-outline-light flex-shrink-0" id="btnCopyUfw" type="button">
+                <i class="bi bi-clipboard"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
+  <!-- Modal 2: Phone Quick-Connect & ADB Status -->
+  <div class="modal fade" id="phoneConnectModal" tabindex="-1" aria-labelledby="phoneConnectModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="phoneConnectModalLabel">
+            <i class="bi bi-phone text-warning me-2"></i>Phone Dashboard Access &amp; ADB Status
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-secondary">
+            Open this address in Chrome or Safari on your phone (connected to the same home Wi-Fi):
+          </p>
+          <div class="input-group mb-3">
+            <input type="text" class="form-control font-monospace" id="phoneUrlInput" readonly value="http://127.0.0.1:8765" />
+            <button class="btn btn-info" type="button" id="btnCopyPhoneUrl">
+              <i class="bi bi-clipboard me-1"></i>Copy
+            </button>
+          </div>
+          <h6 class="small text-uppercase text-secondary fw-semibold">Connected ADB Devices</h6>
+          <ul class="list-group list-group-flush mb-3 small" id="adbDeviceList">
+            <li class="list-group-item bg-transparent text-secondary">Checking ADB devices…</li>
+          </ul>
+          <div class="alert alert-info small mb-0">
+            <strong>Tip:</strong> Run with <code>--mode phone</code> to monitor your Android device standalone, or <code>--mode hybrid</code> for simultaneous Laptop + Phone sensing.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Sensor Deep Telemetry Modal -->
+  <div class="modal fade" id="sensorDetailModal" tabindex="-1" aria-labelledby="sensorDetailModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="sensorDetailModalLabel">Sensor Telemetry</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body" id="sensorDetailBody"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 4: Drop Experiment Marker -->
+  <div class="modal fade" id="markerModal" tabindex="-1" aria-labelledby="markerModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+      <form class="modal-content" id="markerForm">
+        <div class="modal-header">
+          <h5 class="modal-title" id="markerModalLabel">
+            <i class="bi bi-bookmark-star text-info me-2"></i>Drop Experiment Marker
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <label for="markerNoteInput" class="form-label small">Note (shown on chart and timeline)</label>
+          <input type="text" class="form-control" id="markerNoteInput" maxlength="120"
+                 placeholder="e.g., Walked between router and desk" required />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-info">Drop Marker</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal 5: Saved CSV Session Replay Inspector -->
+  <div class="modal fade" id="replayModal" tabindex="-1" aria-labelledby="replayModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="replayModalLabel">
+            <i class="bi bi-graph-up text-info me-2"></i>Session Replay
+          </h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div class="d-flex flex-wrap gap-2" id="replayLegend"></div>
+            <a class="btn btn-sm btn-primary" id="replayDownloadBtn" href="#" download>
+              <i class="bi bi-download me-1"></i>Download CSV
+            </a>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="replayChart" aria-label="Saved CSV session waveform"></canvas>
+          </div>
+          <p class="small text-secondary mt-2 mb-0" id="replayMeta"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bootstrap Toast Notifications -->
+  <div class="toast-container position-fixed bottom-0 end-0 p-3">
+    <div id="appToast" class="toast align-items-center text-bg-dark border border-info" role="status" aria-live="polite" aria-atomic="true">
+      <div class="d-flex">
+        <div class="toast-body small" id="appToastBody">Ready</div>
+        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/vendor/bootstrap/bootstrap.bundle.min.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
