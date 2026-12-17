@@ -17,6 +17,7 @@
   const CUSTOM_LABELS_KEY = "sniff_custom_labels_v1";
   const ROOM_LAYOUT_KEY = "sniff_room_layout_v1";
   const THEME_KEY = "sniff_theme_v1";
+  const LABEL_MODE_KEY = "sniff_label_mode_v1";
 
   function loadJsonStorage(key, fallback) {
     try {
@@ -46,6 +47,9 @@
     customLabels: loadJsonStorage(CUSTOM_LABELS_KEY, {}),
     roomLayout: loadJsonStorage(ROOM_LAYOUT_KEY, {}),
     roomMapMode: "grid", // "grid" | "list"
+    labelMode: "plain", // "plain" | "tech"
+    deltaEnter: 2.5,
+    occupancyHoldS: 120,
     draggingNodeId: null,
     logLevelFilter: "ALL",
     logPollTimer: null,
@@ -80,9 +84,15 @@
     verdictHint: document.getElementById("verdictHint"),
     viewFilterGroup: document.getElementById("viewFilterGroup"),
     roomBanner: document.getElementById("roomBanner"),
+    labelModeGroup: document.getElementById("labelModeGroup"),
     roomStateText: document.getElementById("roomStateText"),
     activeFilterNote: document.getElementById("activeFilterNote"),
+    presenceTimerBadge: document.getElementById("presenceTimerBadge"),
     roomDetail: document.getElementById("roomDetail"),
+    marginStatusBadge: document.getElementById("marginStatusBadge"),
+    marginBar: document.getElementById("marginBar"),
+    marginRatioText: document.getElementById("marginRatioText"),
+    occupancyHoldSelect: document.getElementById("occupancyHoldSelect"),
     intensityValue: document.getElementById("intensityValue"),
     intensityBar: document.getElementById("intensityBar"),
     kpiUptime: document.getElementById("kpiUptime"),
@@ -427,6 +437,7 @@
     const visible = (state.latestSensors || []).filter(matchesFilter);
     const routerSsid =
       (visible.find((s) => s.ssid)?.ssid) || state.networkCard?.ssid || "Wi-Fi Router";
+    const routerLabel = state.customLabels.router || routerSsid;
 
     const defaults = {
       router: { x: 0.5, y: 0.19 },
@@ -439,7 +450,8 @@
       {
         id: "router",
         kind: "router",
-        label: routerSsid,
+        label: routerLabel,
+        defaultLabel: routerSsid,
         sub: state.networkCard?.band
           ? `${state.networkCard.band}${state.networkCard.channel ? ` · Ch ${state.networkCard.channel}` : ""}`
           : "AP",
@@ -460,6 +472,7 @@
         id: s.sensor_id,
         kind: s.kind,
         label: displaySensorLabel(s),
+        defaultLabel: s.label,
         sub: `${formatVal(s.rssi, " dBm")} · Δ${formatVal(s.delta, " dB")}`,
         x: pos.x,
         y: pos.y,
@@ -474,10 +487,12 @@
         x: idx % 2 === 0 ? 0.1 : 0.9,
         y: 0.34 + Math.floor(idx / 2) * 0.26,
       };
+      const fallbackName = w.ssid || w.bssid;
       nodes.push({
         id: wid,
         kind: "watch",
-        label: w.ssid || w.bssid,
+        label: state.customLabels[wid] || fallbackName,
+        defaultLabel: fallbackName,
         sub: `${formatVal(w.rssi, " dBm")} · ${w.state}`,
         x: pos.x,
         y: pos.y,
@@ -526,11 +541,14 @@
 
     const nodes = getRoomNodes();
     const router = nodes[0];
-    const rx = router.x * W;
-    const ry = router.y * H;
+    // Physically, unconnected Watched Neighbor APs are sensed by the Laptop receiver (not the Router)
+    const laptopAnchor = nodes.find((n) => n.kind === "laptop" || n.id === "laptop") || router;
 
-    // Draw Fresnel-zone ellipses between Router and every receiver node
+    // Draw Fresnel-zone ellipses between each link's true RF anchor and receiver
     for (const node of nodes.slice(1)) {
+      const anchor = node.kind === "watch" ? laptopAnchor : router;
+      const rx = anchor.x * W;
+      const ry = anchor.y * H;
       const nx = node.x * W;
       const ny = node.y * H;
       const mx = (rx + nx) / 2;
@@ -726,10 +744,45 @@
         : `${Number(kpis.avg_signal_dbm).toFixed(1)} dBm`;
   }
 
+  function renderSensitivityMargin(filteredSensors) {
+    if (!el.marginBar || !el.marginRatioText || !el.marginStatusBadge) return;
+    const trigger = Math.max(0.5, Number(state.deltaEnter || 2.5));
+    const validDeltas = (filteredSensors || [])
+      .map((s) => (typeof s.delta === "number" ? Math.abs(s.delta) : null))
+      .filter((v) => v !== null);
+    if (validDeltas.length === 0) {
+      el.marginBar.style.width = "0%";
+      el.marginBar.className = "progress-bar bg-secondary";
+      el.marginStatusBadge.className = "badge text-bg-secondary";
+      el.marginStatusBadge.textContent = "Waiting";
+      el.marginRatioText.textContent = `Live Δ -- / ${trigger.toFixed(1)} dB trigger`;
+      return;
+    }
+
+    const maxDelta = Math.max(...validDeltas);
+    const ratioPct = Math.min(100, Math.round((maxDelta / trigger) * 100));
+    el.marginBar.style.width = `${ratioPct}%`;
+    el.marginRatioText.textContent = `Live Δ ${maxDelta.toFixed(1)} dB / ${trigger.toFixed(1)} dB trigger`;
+
+    if (maxDelta >= trigger) {
+      el.marginBar.className = "progress-bar bg-danger";
+      el.marginStatusBadge.className = "badge text-bg-danger";
+      el.marginStatusBadge.textContent = "Triggered";
+    } else if (ratioPct >= 70) {
+      el.marginBar.className = "progress-bar bg-warning";
+      el.marginStatusBadge.className = "badge text-bg-warning";
+      el.marginStatusBadge.textContent = "Near Trigger";
+    } else {
+      el.marginBar.className = "progress-bar bg-success";
+      el.marginStatusBadge.className = "badge text-bg-success";
+      el.marginStatusBadge.textContent = `${Math.max(0, 100 - ratioPct)}% Quiet Margin`;
+    }
+  }
+
   function renderBanner(tick) {
     if (!tick) return;
     const filtered = (tick.sensors || []).filter(matchesFilter);
-    const motionPaths = filtered.filter((s) => s.state === "MOTION").map((s) => s.label);
+    const motionPaths = filtered.filter((s) => s.state === "MOTION").map((s) => displaySensorLabel(s));
     const calibrating = filtered.some((s) => s.state === "CALIBRATING");
     const stillAny = filtered.some((s) => s.state === "STILL");
     const intensity = filtered.reduce((acc, s) => Math.max(acc, s.intensity || 0), 0);
@@ -740,13 +793,41 @@
     else if (calibrating) roomState = "CALIBRATING";
     else if (stillAny) roomState = "STILL";
 
-    el.roomStateText.textContent = roomState.replaceAll("_", " ");
+    const quietFor = typeof tick.quiet_for_s === "number" ? tick.quiet_for_s : null;
+    const holdS = typeof tick.occupancy_hold_s === "number" ? tick.occupancy_hold_s : state.occupancyHoldS;
+    const isOccupiedQuiet =
+      roomState === "STILL" &&
+      (tick.presence_state === "OCCUPIED_QUIET" ||
+        (quietFor !== null && tick.presence_state !== "CLEAR_EMPTY" && quietFor < holdS));
+
+    const plainMap = {
+      MULTI_PATH_MOTION: "Active Movement (All Zones)",
+      MOTION: motionPaths.length === 1 ? `Motion · ${motionPaths[0]}` : "Motion Detected",
+      CALIBRATING: "Learning Room…",
+      STILL: isOccupiedQuiet ? "Occupied / Quiet" : "Clear / Likely Empty",
+      OFFLINE: "No Signal",
+    };
+
+    el.roomStateText.textContent =
+      state.labelMode === "plain" ? plainMap[roomState] || roomState : roomState.replaceAll("_", " ");
     el.activeFilterNote.textContent =
       state.viewFilter === "all"
         ? "All Receivers"
         : state.viewFilter === "laptop"
         ? "Laptop Only View"
         : "Phone Only View";
+
+    if (el.presenceTimerBadge) {
+      if (roomState === "STILL" && quietFor !== null) {
+        el.presenceTimerBadge.classList.remove("d-none");
+        el.presenceTimerBadge.textContent = isOccupiedQuiet
+          ? `Settled ${formatUptime(quietFor)} ago`
+          : `Quiet ${formatUptime(quietFor)}`;
+      } else {
+        el.presenceTimerBadge.classList.add("d-none");
+      }
+    }
+
     el.intensityValue.textContent = `${intensity}%`;
     el.intensityBar.style.width = `${Math.min(100, Math.max(0, intensity))}%`;
 
@@ -754,6 +835,9 @@
     if (roomState === "MOTION" || roomState === "MULTI_PATH_MOTION") {
       el.roomBanner.classList.add("state-motion");
       el.roomDetail.textContent = `Disturbance detected on: ${motionPaths.join(" + ")}`;
+    } else if (roomState === "STILL" && isOccupiedQuiet) {
+      el.roomBanner.classList.add("state-occupied");
+      el.roomDetail.textContent = `Recent movement settled (${formatUptime(quietFor || 0)} ago) — holding Occupied until quiet for ${formatUptime(holdS)}.`;
     } else if (roomState === "STILL") {
       el.roomBanner.classList.add("state-still");
       el.roomDetail.textContent =
@@ -768,6 +852,7 @@
           ? `No ${state.viewFilter} sensor is active in this session.`
           : "Waiting for fresh RF signal samples…";
     }
+    renderSensitivityMargin(filtered);
   }
 
   function renderHeatmap() {
@@ -1761,10 +1846,17 @@
     renderPhoneQr(lanUrl);
 
     if (status.thresholds) {
+      state.deltaEnter = Number(status.thresholds.delta_enter);
       el.deltaSlider.value = String(status.thresholds.delta_enter);
-      el.deltaVal.textContent = `${Number(status.thresholds.delta_enter).toFixed(1)} dB`;
+      el.deltaVal.textContent = `${state.deltaEnter.toFixed(1)} dB`;
       el.stdSlider.value = String(status.thresholds.std_enter);
       el.stdVal.textContent = `${Number(status.thresholds.std_enter).toFixed(1)} dB`;
+      if (typeof status.thresholds.occupancy_hold_s === "number") {
+        state.occupancyHoldS = status.thresholds.occupancy_hold_s;
+        if (el.occupancyHoldSelect) {
+          el.occupancyHoldSelect.value = String(Math.round(state.occupancyHoldS));
+        }
+      }
     }
 
     if (status.kpis) renderKpis(status.kpis);
@@ -1841,13 +1933,17 @@
   async function postConfig() {
     const delta = parseFloat(el.deltaSlider.value);
     const std = parseFloat(el.stdSlider.value);
+    const hold = el.occupancyHoldSelect ? parseFloat(el.occupancyHoldSelect.value) : state.occupancyHoldS;
+    state.deltaEnter = delta;
+    state.occupancyHoldS = hold;
     el.deltaVal.textContent = `${delta.toFixed(1)} dB`;
     el.stdVal.textContent = `${std.toFixed(1)} dB`;
     await fetch("/api/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ delta_enter: delta, std_enter: std }),
+      body: JSON.stringify({ delta_enter: delta, std_enter: std, occupancy_hold_s: hold }),
     });
+    redrawLive();
     showToast(`Thresholds updated (Δ ${delta.toFixed(1)} dB, σ ${std.toFixed(1)} dB)`);
   }
 
@@ -2082,6 +2178,43 @@
     };
     el.roomGridCanvas.addEventListener("pointerup", endDrag);
     el.roomGridCanvas.addEventListener("pointercancel", endDrag);
+    el.roomGridCanvas.addEventListener("dblclick", (evt) => {
+      const pt = canvasCoords(evt);
+      const nodes = getRoomNodes();
+      for (const n of nodes) {
+        if (Math.hypot(pt.x - n.x * pt.w, pt.y - n.y * pt.h) <= 26) {
+          promptRenameSensor(n.id, n.defaultLabel || n.label);
+          break;
+        }
+      }
+    });
+  }
+
+  function applyLabelMode(mode) {
+    state.labelMode = mode === "tech" ? "tech" : "plain";
+    try {
+      window.localStorage.setItem(LABEL_MODE_KEY, state.labelMode);
+    } catch (_) {}
+    if (el.labelModeGroup) {
+      el.labelModeGroup.querySelectorAll("button[data-label-mode]").forEach((btn) => {
+        const active = btn.getAttribute("data-label-mode") === state.labelMode;
+        btn.classList.toggle("btn-primary", active);
+        btn.classList.toggle("active", active);
+        btn.classList.toggle("btn-outline-secondary", !active);
+      });
+    }
+    redrawLive();
+  }
+
+  if (el.labelModeGroup) {
+    el.labelModeGroup.querySelectorAll("button[data-label-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyLabelMode(btn.getAttribute("data-label-mode") || "plain");
+      });
+    });
+  }
+  if (el.occupancyHoldSelect) {
+    el.occupancyHoldSelect.addEventListener("change", postConfig);
   }
 
   if (el.logLevelGroup) {
@@ -2125,6 +2258,8 @@
   try {
     const savedTheme = window.localStorage.getItem(THEME_KEY);
     if (savedTheme === "light" || savedTheme === "dark") applyTheme(savedTheme);
+    const savedLabelMode = window.localStorage.getItem(LABEL_MODE_KEY);
+    if (savedLabelMode === "plain" || savedLabelMode === "tech") applyLabelMode(savedLabelMode);
   } catch (_) {}
   initTooltips(document);
   connectStream();

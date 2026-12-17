@@ -101,12 +101,25 @@
       <div class="card-body">
         <div class="row align-items-center g-3">
           <div class="col-12 col-md-7">
-            <div class="text-uppercase small text-secondary fw-semibold tracking-wide">
-              <i class="bi bi-radar me-1"></i>Room Activity Status
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <div class="text-uppercase small text-secondary fw-semibold tracking-wide">
+                <i class="bi bi-radar me-1"></i>Room Activity Status
+              </div>
+              <div class="btn-group btn-group-sm" role="group" id="labelModeGroup" aria-label="Label display mode">
+                <button type="button" class="btn btn-primary active py-0 px-2" data-label-mode="plain"
+                        data-bs-toggle="tooltip" data-bs-title="Human-friendly presence labels (Clear / Occupied / Motion)">
+                  Plain
+                </button>
+                <button type="button" class="btn btn-outline-secondary py-0 px-2" data-label-mode="tech"
+                        data-bs-toggle="tooltip" data-bs-title="Raw DSP state labels (STILL / MOTION / MULTI_PATH)">
+                  RF Tech
+                </button>
+              </div>
             </div>
-            <div class="d-flex align-items-baseline gap-3 mt-1">
-              <h2 class="fw-bolder mb-0" id="roomStateText">WAITING</h2>
+            <div class="d-flex flex-wrap align-items-baseline gap-2 mt-1">
+              <h2 class="fw-bolder mb-0" id="roomStateText">Learning Room…</h2>
               <span class="badge text-bg-secondary" id="activeFilterNote">All Receivers</span>
+              <span class="badge text-bg-dark border border-secondary-subtle d-none font-monospace" id="presenceTimerBadge"></span>
             </div>
             <p class="text-secondary small mb-0 mt-1" id="roomDetail">
               Waiting for live Wi-Fi RSSI telemetry…
@@ -229,7 +242,7 @@
             <span>2D Room RF Vision &amp; Link Map</span>
           </h6>
           <small class="text-secondary">
-            Drag Router / Laptop / Phone nodes to match your room layout · Glowing Fresnel corridors show where motion crosses
+            Drag nodes to match your room layout · Double-click any node to name a zone · Glowing Fresnel corridors show where motion crosses
           </small>
         </div>
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -274,6 +287,22 @@
             </button>
           </div>
           <div class="card-body">
+            <div class="mb-3 p-2 rounded bg-body-tertiary border border-secondary-subtle" id="sensitivityMarginWrap">
+              <div class="d-flex justify-content-between align-items-center small mb-1">
+                <span class="text-secondary fw-semibold">
+                  <i class="bi bi-speedometer2 me-1 text-info"></i>Live Noise vs. Trigger Margin
+                </span>
+                <span class="badge text-bg-secondary" id="marginStatusBadge">Waiting</span>
+              </div>
+              <div class="progress sensitivity-meter-track mb-1" role="progressbar" aria-label="Sensitivity trigger margin">
+                <div class="progress-bar bg-success" id="marginBar" style="width: 0%"></div>
+              </div>
+              <div class="d-flex justify-content-between font-monospace text-secondary" style="font-size: 0.72rem;">
+                <span id="marginRatioText">Live Δ 0.0 dB / 2.5 dB trigger</span>
+                <span>100% = Triggers Motion</span>
+              </div>
+            </div>
+
             <div class="mb-3">
               <label for="deltaSlider" class="form-label d-flex justify-content-between small mb-1">
                 <span>Delta Threshold (Δ)</span>
@@ -288,6 +317,19 @@
                 <strong class="font-monospace text-info" id="stdVal">1.2 dB</strong>
               </label>
               <input id="stdSlider" class="form-range" type="range" min="0.4" max="5.0" step="0.1" value="1.2" />
+            </div>
+
+            <div class="mb-3">
+              <label for="occupancyHoldSelect" class="form-label d-flex justify-content-between small mb-1">
+                <span>Occupied → Likely Empty Hold Timer</span>
+                <span class="text-secondary" style="font-size: 0.74rem;">Plain Mode</span>
+              </label>
+              <select id="occupancyHoldSelect" class="form-select form-select-sm">
+                <option value="60">1 minute (Quick reset)</option>
+                <option value="120" selected>2 minutes (Recommended)</option>
+                <option value="300">5 minutes (Sitting / reading)</option>
+                <option value="600">10 minutes (Desk / office)</option>
+              </select>
             </div>
 
             <div class="mb-3">
