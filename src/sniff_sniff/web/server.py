@@ -334,31 +334,68 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
 
 
-def create_web_server(runtime: MonitoringRuntime, host: str, port: int) -> SniffHttpServer:
-    """Instantiate a configured SniffHttpServer without blocking."""
-    return SniffHttpServer((host, port), runtime)
+def create_web_server(
+    runtime: MonitoringRuntime,
+    host: str,
+    port: int,
+    *,
+    auto_port_fallback: bool = False,
+) -> SniffHttpServer:
+    """Instantiate a configured SniffHttpServer, optionally probing next free ports if busy."""
+    if not auto_port_fallback or port == 0:
+        return SniffHttpServer((host, port), runtime)
+
+    last_err: OSError | None = None
+    for candidate in range(port, port + 16):
+        try:
+            return SniffHttpServer((host, candidate), runtime)
+        except OSError as exc:
+            last_err = exc
+    assert last_err is not None
+    raise last_err
 
 
-def serve_dashboard(runtime: MonitoringRuntime, host: str, port: int) -> None:
+def serve_dashboard(
+    runtime: MonitoringRuntime,
+    host: str,
+    port: int,
+    *,
+    open_browser: bool = False,
+) -> None:
     """Start the background sensor runtime and serve the live web dashboard until interrupted."""
-    server = create_web_server(runtime, host, port)
+    server = create_web_server(runtime, host, port, auto_port_fallback=True)
+    actual_port = int(server.server_address[1])
+    runtime.config.port = actual_port
     runtime.start_background_loop()
     build = get_build_info()
+    verdict = runtime.network_card.verdict
 
     print(
-        f"Sniff Sniff v{build.version} ({build.commit_hash}) — Web Dashboard [{runtime.effective_mode.upper()} mode]"
+        f"Sniff Sniff v{build.version} ({build.commit_hash}) — Wi-Fi Sensing Dashboard [{runtime.effective_mode.upper()} mode]"
     )
-    print(f"  Local URL:  http://127.0.0.1:{port}")
+    if actual_port != port:
+        print(f"  Port note:  Port {port} was busy; automatically bound to {actual_port}")
+    if verdict:
+        print(f"  Chipset:    [{verdict.badge_text}] {verdict.headline}")
+    print(f"  Local URL:  http://127.0.0.1:{actual_port}")
     if host == "0.0.0.0" and runtime.lan_ip:
-        print(f"  Phone URL:  http://{runtime.lan_ip}:{port}")
+        print(f"  Phone URL:  http://{runtime.lan_ip}:{actual_port}")
     elif host != "127.0.0.1":
-        print(f"  Bind URL:   http://{host}:{port}")
-    print(f"  Docs URL:   http://127.0.0.1:{port}/docs")
+        print(f"  Bind URL:   http://{host}:{actual_port}")
+    print(f"  Docs URL:   http://127.0.0.1:{actual_port}/docs")
     if runtime.logger.current_path:
         print(f"  CSV Log:    {runtime.logger.current_path}")
     for note in runtime.startup_notes:
         print(f"  Note:       {note}")
     print("Press Ctrl+C to stop.")
+
+    if open_browser:
+        import webbrowser
+
+        try:
+            webbrowser.open(f"http://127.0.0.1:{actual_port}")
+        except Exception:
+            pass
 
     try:
         server.serve_forever(poll_interval=0.5)

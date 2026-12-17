@@ -273,6 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--host", default=None, help="Explicit bind address (default: 127.0.0.1 in laptop mode, 0.0.0.0 with --lan or hybrid)")
     p_run.add_argument("--port", type=int, default=8765, help="HTTP port (default: 8765)")
     p_run.add_argument("--lan", action="store_true", help="Bind 0.0.0.0 so phones on the LAN can open the dashboard")
+    p_run.add_argument("--open", action="store_true", help="Automatically open the dashboard in your default browser")
 
     # cli (terminal monitor)
     p_cli = sub.add_parser("cli", help="Run live terminal dashboard (no web server)")
@@ -403,7 +404,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "run":
             bind_host = cfg.resolve_bind_host()
-            serve_dashboard(runtime, bind_host, cfg.port)
+            serve_dashboard(runtime, bind_host, cfg.port, open_browser=bool(args.open))
             return 0
 
         if args.command == "cli":

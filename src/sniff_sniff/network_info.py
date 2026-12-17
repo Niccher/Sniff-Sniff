@@ -46,6 +46,32 @@ ARP_MAC_RE = re.compile(
 
 
 @dataclass(frozen=True)
+class SensingVerdict:
+    """Clear hardware compatibility verdict for Wi-Fi RSSI sensing vs. raw CSI camera imaging."""
+
+    tier: str  # "csi_ready" | "rssi_supported" | "unsupported"
+    compatible_for_rssi: bool
+    compatible_for_csi: bool
+    badge_text: str
+    headline: str
+    message: str
+    upgrade_hint: str
+    alert_variant: str  # "success" | "info" | "warning" | "danger"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "tier": self.tier,
+            "compatible_for_rssi": self.compatible_for_rssi,
+            "compatible_for_csi": self.compatible_for_csi,
+            "badge_text": self.badge_text,
+            "headline": self.headline,
+            "message": self.message,
+            "upgrade_hint": self.upgrade_hint,
+            "alert_variant": self.alert_variant,
+        }
+
+
+@dataclass(frozen=True)
 class HardwareSticker:
     """Visual hardware badge rendered on Laptop/Phone cards with Bootstrap tooltip/popover."""
 
@@ -91,8 +117,10 @@ class NetworkCardInfo:
     csi_capable: bool = False
     supported_modes: list[str] = field(default_factory=list)
     stickers: list[HardwareSticker] = field(default_factory=list)
+    verdict: SensingVerdict | None = None
 
     def to_dict(self) -> dict[str, Any]:
+        verdict_obj = self.verdict or evaluate_chipset_verdict(self)
         return {
             "interface": self.interface,
             "mac_address": self.mac_address,
@@ -118,6 +146,7 @@ class NetworkCardInfo:
             "csi_capable": self.csi_capable,
             "supported_modes": list(self.supported_modes),
             "stickers": [s.to_dict() for s in self.stickers],
+            "verdict": verdict_obj.to_dict(),
         }
 
 
@@ -344,6 +373,74 @@ def parse_ip_neigh(
         return (rank, ip_tuple)
 
     return sorted(by_ip.values(), key=_sort_key)
+
+
+def evaluate_chipset_verdict(info: NetworkCardInfo) -> SensingVerdict:
+    """Evaluate whether the detected Wi-Fi chipset is suitable for RSSI sensing and/or CSI imaging."""
+    has_wifi = bool(
+        info.interface
+        and (
+            info.ssid
+            or info.signal_dbm is not None
+            or info.freq_mhz is not None
+            or info.monitor_mode_supported
+            or any(k in info.chipset.lower() for k in ("wireless", "wi-fi", "wifi", "wlan", "802.11"))
+            or any(k in info.driver.lower() for k in ("iwl", "ath", "rtw", "rtl", "brcm", "mt7", "wl"))
+        )
+    )
+
+    if not has_wifi:
+        return SensingVerdict(
+            tier="unsupported",
+            compatible_for_rssi=False,
+            compatible_for_csi=False,
+            badge_text="No Wi-Fi Sensing Card",
+            headline="No compatible local Wi-Fi sensing chipset detected",
+            message=(
+                "No active wireless adapter was detected on this host (wired Ethernet cannot sense "
+                "through-air RF motion). Connect a Wi-Fi adapter, or attach an Android phone via "
+                "Phone Access -> Scan LAN & Attach Phone."
+            ),
+            upgrade_hint="Plug in a USB Wi-Fi adapter, connect an Android phone via ADB, or add an ESP32-S3 CSI board.",
+            alert_variant="warning",
+        )
+
+    short_chip = info.chipset.replace("Intel Corporation ", "Intel ").replace("Corporation ", "")
+    if info.csi_capable:
+        return SensingVerdict(
+            tier="csi_ready",
+            compatible_for_rssi=True,
+            compatible_for_csi=True,
+            badge_text="CSI & RSSI Ready",
+            headline=f"{short_chip} is ready for both RSSI sensing and raw CSI Wi-Fi imaging",
+            message=(
+                f"Your {short_chip} ({info.driver or 'wireless driver'}) works out-of-the-box for live "
+                "RSSI motion sensing and is on the known hardware list for raw Channel State Information (CSI) "
+                "extraction via PicoScenes / Linux CSI tools."
+            ),
+            upgrade_hint="Pair with an Android phone in Hybrid Mode for two-path coverage, or connect PicoScenes for subcarrier imaging.",
+            alert_variant="success",
+        )
+
+    monitor_note = (
+        " It also supports passive monitor-mode beacon sniffing (`sudo ./sniff monitor`)."
+        if info.monitor_mode_supported
+        else ""
+    )
+    return SensingVerdict(
+        tier="rssi_supported",
+        compatible_for_rssi=True,
+        compatible_for_csi=False,
+        badge_text="RSSI Ready · No Raw CSI",
+        headline=f"{short_chip} works for Wi-Fi RSSI motion sensing (raw CSI not exposed)",
+        message=(
+            f"Your {short_chip} ({info.driver or 'stock driver'}) works out-of-the-box for room motion, "
+            f"presence, and multi-AP RF disturbance detection.{monitor_note} However, its stock firmware "
+            "hides raw Channel State Information (CSI) subcarriers required for fine 3D pose 'Wi-Fi camera' imaging."
+        ),
+        upgrade_hint="For true raw CSI subcarrier imaging, add an ESP32-S3 (~$8 USB) or upgrade the M.2 card to an Intel AX200/AX210.",
+        alert_variant="info",
+    )
 
 
 def build_laptop_stickers(info: NetworkCardInfo) -> list[HardwareSticker]:
@@ -673,6 +770,7 @@ def inspect_network_card(preferred_interface: str | None = None) -> NetworkCardI
         info.channel = ch
 
     info.stickers = build_laptop_stickers(info)
+    info.verdict = evaluate_chipset_verdict(info)
     return info
 
 

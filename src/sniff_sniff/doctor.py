@@ -286,12 +286,19 @@ def format_doctor_report(report: DoctorReport, port: int = 8765) -> str:
         lines.append("Wi-Fi hardware:")
         for ctrl in report.pci_wifi_controllers:
             lines.append(f"  - {ctrl}")
-        csi_note = (
-            "Potentially CSI-capable (PicoScenes/Linux CSI)"
-            if report.csi_capable_hint
-            else "RSSI sensing supported (raw CSI not exposed by stock driver)"
+        if report.csi_capable_hint:
+            lines.append("Sensing verdict:   [CSI & RSSI Ready] Works for RSSI sensing and raw CSI Wi-Fi camera imaging.")
+        else:
+            lines.append(
+                "Sensing verdict:   [RSSI Ready · No Raw CSI] Works out-of-the-box for RSSI room motion & presence."
+            )
+            lines.append(
+                "                   Raw CSI subcarrier imaging is not exposed by stock firmware (add ESP32-S3 or Intel AX200/AX210 for CSI)."
+            )
+    elif not report.interfaces:
+        lines.append(
+            "Sensing verdict:   [No Wi-Fi Card] Local Wi-Fi sensing unavailable; connect a USB Wi-Fi adapter or an Android phone via ADB."
         )
-        lines.append(f"Sensing tier:      {csi_note}")
 
     lines.append(f"Interfaces:        {', '.join(report.interfaces) if report.interfaces else 'none'}")
     if report.active_link:

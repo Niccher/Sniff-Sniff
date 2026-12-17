@@ -274,17 +274,22 @@ class MonitoringRuntime:
 
         # Standalone phone-only mode skips the laptop Wi-Fi receiver
         if self.config.mode != "phone":
-            laptop_sensor = LaptopWifiSensor(
-                interface=self.active_interface,
-                interval_s=self.config.interval_s,
-                stop_event=self.stop_event,
-                enable_ping=self.config.enable_ping,
-                profile=LAPTOP_PROFILE,
-                sensor_id="laptop",
-            )
-            self.active_interface = laptop_sensor.interface
-            self.sensors.append(laptop_sensor)
-            self.sensor_stickers["laptop"] = [s.to_dict() for s in self.network_card.stickers]
+            try:
+                laptop_sensor = LaptopWifiSensor(
+                    interface=self.active_interface,
+                    interval_s=self.config.interval_s,
+                    stop_event=self.stop_event,
+                    enable_ping=self.config.enable_ping,
+                    profile=LAPTOP_PROFILE,
+                    sensor_id="laptop",
+                )
+                self.active_interface = laptop_sensor.interface
+                self.sensors.append(laptop_sensor)
+                self.sensor_stickers["laptop"] = [s.to_dict() for s in self.network_card.stickers]
+            except RuntimeError as exc:
+                if self.config.mode == "laptop":
+                    raise
+                self.startup_notes.append(f"Laptop Wi-Fi unavailable ({exc}); checking for ADB phones / standby.")
 
         if self.config.mode == "laptop":
             self.effective_mode = "laptop"
@@ -297,13 +302,20 @@ class MonitoringRuntime:
                     f"{self.config.mode.capitalize()} mode requires at least one connected ADB device. "
                     "Connect a phone or pass --adb-target <serial>, or use --mode laptop / --mode auto."
                 )
-            self.effective_mode = "laptop"
-            self.startup_notes.append(
-                "No online ADB phone detected; running cleanly in standalone laptop mode."
-            )
+            if self.sensors:
+                self.effective_mode = "laptop"
+                self.startup_notes.append(
+                    "No online ADB phone detected; running cleanly in standalone laptop mode."
+                )
+            else:
+                self.effective_mode = "standby"
+                self.startup_notes.append(
+                    "No local Wi-Fi adapter or ADB phone detected yet; running in standby mode. "
+                    "Use Phone Access -> Scan LAN & Attach Phone or replay saved CSV logs."
+                )
             return
 
-        self.effective_mode = "phone" if self.config.mode == "phone" else "hybrid"
+        self.effective_mode = "phone" if (self.config.mode == "phone" or not self.sensors) else "hybrid"
         for idx, (serial, model) in enumerate(targets):
             sid = "phone" if len(targets) == 1 else f"phone_{idx + 1}"
             self._adb_targets_used.append(serial)
