@@ -1,0 +1,446 @@
+openapi: 3.0.3
+info:
+  title: Sniff Sniff Local RF Vision API
+  version: 0.5.0
+  description: >
+    Local-first REST and Server-Sent Events (SSE) API for Sniff Sniff — turning
+    laptop Wi-Fi, Android ADB, unconnected neighboring APs, and ESP32-S3 CSI
+    signals into real-time indoor motion and presence monitoring.
+  license:
+    name: MIT
+servers:
+  - url: http://127.0.0.1:8765
+    description: Local loopback server (standalone laptop mode)
+  - url: http://{lan_ip}:8765
+    description: Home LAN server (--lan / auto / hybrid / phone modes)
+    variables:
+      lan_ip:
+        default: 192.168.100.80
+
+paths:
+  /api/status:
+    get:
+      summary: Full system snapshot
+      description: Returns build metadata, mode, thresholds, KPIs, hardware verdict, stickers, recent history, markers, events, and watchlist.
+      responses:
+        "200":
+          description: Current system status payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+
+  /api/events:
+    get:
+      summary: Live Server-Sent Events stream
+      description: Streams `init`, `tick`, `marker`, `topology`, and `watchlist` SSE events with periodic `: keepalive` heartbeats.
+      responses:
+        "200":
+          description: Continuous SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /api/config:
+    post:
+      summary: Live-update motion sensitivity thresholds and occupancy hold timer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                delta_enter:
+                  type: number
+                  minimum: 0.5
+                  maximum: 20.0
+                  example: 3.0
+                std_enter:
+                  type: number
+                  minimum: 0.2
+                  maximum: 10.0
+                  example: 1.4
+                occupancy_hold_s:
+                  type: number
+                  minimum: 15.0
+                  maximum: 3600.0
+                  example: 120.0
+      responses:
+        "200":
+          description: Updated thresholds applied immediately
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  thresholds:
+                    type: object
+                  occupancy_hold_s:
+                    type: number
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/recalibrate:
+    post:
+      summary: Reset all sensor rolling baselines
+      responses:
+        "200":
+          description: Recalibration triggered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+
+  /api/marker:
+    post:
+      summary: Drop a named experiment bookmark onto the live chart and timeline
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  maxLength: 120
+                  example: Walked past laptop
+      responses:
+        "200":
+          description: Marker created and broadcast via SSE
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  marker:
+                    type: object
+
+  /api/network:
+    get:
+      summary: Local NIC telemetry, chipset verdict, ADB devices, and LAN hosts
+      parameters:
+        - name: sweep
+          in: query
+          schema:
+            type: string
+            enum: ["0", "1"]
+            default: "0"
+          description: Set to `1` to run a polite `/24` ARP neighbor sweep.
+      responses:
+        "200":
+          description: Network inventory snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  network_card:
+                    type: object
+                  phones:
+                    type: object
+                  adb_devices:
+                    type: array
+                    items:
+                      type: object
+                  lan_devices:
+                    type: array
+                    items:
+                      type: object
+
+  /api/adb/discover:
+    post:
+      summary: Discover LAN ADB phone(s) and hot-attach live without restart
+      responses:
+        "200":
+          description: Discovery results and newly attached sensors
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  attached:
+                    type: array
+                    items:
+                      type: object
+                  adb_devices:
+                    type: array
+                    items:
+                      type: object
+                  probed_subnet:
+                    type: string
+                    nullable: true
+
+  /api/scan:
+    get:
+      summary: Scan nearby 2.4 GHz and 5 GHz Wi-Fi access points
+      responses:
+        "200":
+          description: Nearby APs sorted by signal strength with co-channel overlap flags
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  aps:
+                    type: array
+                    items:
+                      type: object
+
+  /api/watchlist:
+    get:
+      summary: List watched unconnected neighboring Wi-Fi routers
+      responses:
+        "200":
+          description: Active watchlist items
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  watchlist:
+                    type: array
+                    items:
+                      type: object
+    post:
+      summary: Add, remove, or clear watched unconnected neighboring BSSIDs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [add, remove, clear]
+                bssid:
+                  type: string
+                  example: ec:a2:a0:13:e8:a9
+                ssid:
+                  type: string
+                  example: NeighborNet
+      responses:
+        "200":
+          description: Updated watchlist
+        "400":
+          description: Invalid BSSID or action
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/logs:
+    get:
+      summary: Retrieve live in-memory application log ring buffer
+      parameters:
+        - name: level
+          in: query
+          schema:
+            type: string
+            enum: [ALL, DEBUG, INFO, MOTION, WARNING, ERROR]
+            default: ALL
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 250
+            default: 120
+      responses:
+        "200":
+          description: Recent structured log entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logs:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LogEntry"
+
+  /api/sessions:
+    get:
+      summary: List recorded CSV telemetry sessions
+      responses:
+        "200":
+          description: Available CSV files in logs/
+
+  /api/sessions/{filename}:
+    get:
+      summary: Load parsed JSON time-series for a recorded CSV session
+      parameters:
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_.-]+\\.csv$"
+      responses:
+        "200":
+          description: Session waveform series
+        "400":
+          description: Unsafe or invalid filename
+        "404":
+          description: Session not found
+
+  /api/sessions/{filename}/download:
+    get:
+      summary: Download raw CSV telemetry trace
+      parameters:
+        - name: filename
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_.-]+\\.csv$"
+      responses:
+        "200":
+          description: Raw CSV file
+          content:
+            text/csv:
+              schema:
+                type: string
+        "404":
+          description: Session not found
+
+  /api/docs:
+    get:
+      summary: Render an allowlisted repository Markdown doc page as sanitized HTML
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: string
+            default: quickstart
+      responses:
+        "200":
+          description: Rendered documentation page and catalog
+
+  /api/openapi.yaml:
+    get:
+      summary: Download this OpenAPI 3.0.3 YAML specification
+      responses:
+        "200":
+          description: OpenAPI YAML document
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+components:
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+    LogEntry:
+      type: object
+      properties:
+        ts:
+          type: string
+          example: "17:05:24.120"
+        iso:
+          type: string
+          format: date-time
+        level:
+          type: string
+          enum: [DEBUG, INFO, MOTION, WARNING, ERROR, CRITICAL]
+        component:
+          type: string
+          example: runtime
+        message:
+          type: string
+    RoomSnapshot:
+      type: object
+      properties:
+        timestamp:
+          type: string
+        elapsed_s:
+          type: number
+        room_state:
+          type: string
+          enum: [OFFLINE, CALIBRATING, STILL, MOTION, MULTI_PATH_MOTION]
+        presence_state:
+          type: string
+          enum: [NO_SIGNAL, LEARNING, CLEAR_EMPTY, OCCUPIED_QUIET, MOTION, ACTIVE_MULTI]
+        presence_label:
+          type: string
+          example: Occupied / Quiet
+        quiet_for_s:
+          type: number
+          nullable: true
+        occupancy_hold_s:
+          type: number
+          example: 120.0
+        intensity:
+          type: integer
+          minimum: 0
+          maximum: 100
+        active_motion_paths:
+          type: array
+          items:
+            type: string
+        sensors:
+          type: array
+          items:
+            type: object
+    StatusResponse:
+      type: object
+      properties:
+        build:
+          type: object
+          properties:
+            version:
+              type: string
+            api_version:
+              type: string
+            commit_hash:
+              type: string
+            commit_date:
+              type: string
+            asset_version:
+              type: string
+        mode:
+          type: string
+        lan_ip:
+          type: string
+          nullable: true
+        port:
+          type: integer
+        thresholds:
+          type: object
+          properties:
+            delta_enter:
+              type: number
+            delta_exit:
+              type: number
+            std_enter:
+              type: number
+            std_exit:
+              type: number
+            occupancy_hold_s:
+              type: number
+        latest:
+          $ref: "#/components/schemas/RoomSnapshot"
+          nullable: true

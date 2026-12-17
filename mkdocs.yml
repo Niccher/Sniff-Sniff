@@ -1,0 +1,80 @@
+site_name: Sniff Sniff Documentation
+site_description: Zero-dependency local-first Wi-Fi RF motion & presence vision system engineering documentation.
+site_author: Niccher
+repo_url: https://github.com/Niccher/Sniff-Sniff
+repo_name: Niccher/Sniff-Sniff
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: cyan
+      accent: teal
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: cyan
+      accent: teal
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+docs_dir: docs
+
+nav:
+  - Engineering Hub: README.md
+  - Operator Guide:
+      - Setup & Run: user/setup-and-run.md
+      - Configuration: user/configuration.md
+      - Sensitivity & Room Setup: user/sensitivity-and-room-setup.md
+      - Troubleshooting: user/troubleshooting.md
+  - Architecture:
+      - System Overview: architecture/overview.md
+      - Communication & Streaming: architecture/communication.md
+      - Data & Storage: architecture/data-and-storage.md
+      - Deployment & Packaging: architecture/deployment.md
+      - Threat Model (STRIDE): architecture/threat-model.md
+  - API Specifications:
+      - REST & SSE Contract: api/contract.md
+  - Sensor Handbooks:
+      - Laptop Wi-Fi (Linux/Win/macOS): sensors/laptop-wifi.md
+      - Android Phone (ADB): sensors/android-adb.md
+      - ESP32-S3 CSI Plugin: sensors/esp32-csi.md
+      - Passive 10 Hz Monitor Mode: sensors/passive-monitor.md
+  - Engineering & Quality:
+      - Local Development: engineering/local-development.md
+      - Making Changes Safely: engineering/making-changes.md
+      - DSP & Presence Math: engineering/dsp-and-presence.md
+      - Testing Guide: engineering/testing.md
+      - Release & Versioning: engineering/release.md
+  - Operational Runbooks:
+      - Service & Wi-Fi Recovery: runbooks/service-operations.md
+      - Data Backup & Export: runbooks/data-backup-and-export.md
+  - Architecture Decisions (ADRs):
+      - 0001 Zero-Dependency Stdlib & Vendored UI: adr/0001-zero-dependency-stdlib-and-vendored-ui.md
+      - 0002 Adaptive Median DSP & Occupancy Hold: adr/0002-adaptive-median-dsp-and-occupancy-hold.md
+      - 0003 Persistent ADB Shell & LAN Auto-Discovery: adr/0003-persistent-adb-shell-and-lan-auto-discovery.md
+      - 0004 Offline Markdown Docs Hub & Zipapp: adr/0004-offline-markdown-docs-hub-and-zipapp-packaging.md
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - tables
