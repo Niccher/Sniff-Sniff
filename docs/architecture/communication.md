@@ -23,25 +23,25 @@ This document maps every transport boundary inside **Sniff Sniff**—from browse
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as Browser (app.js)
+    participant B as Browser UI
     participant S as SniffHttpServer
     participant R as MonitoringRuntime
     participant F as RoomFusionEngine
 
-    B->>S: GET / (HTML + cache-busted ?v=<ver-hash>)
-    S-->>B: 200 text/html (Bootstrap 5 + Canvas UI)
-    B->>S: GET /api/events (Accept: text/event-stream)
-    S->>R: subscribe() -> queue.Queue(40)
-    S->>R: get_status()
-    S-->>B: event: init (build, thresholds, verdict, history, stickers)
-    loop Every interval_s (0.30s)
-        R->>F: ingest(sensor samples) & build_snapshot()
+    B->>S: GET / with cache-busted asset version
+    S-->>B: 200 text/html Bootstrap 5 + Canvas UI
+    B->>S: GET /api/events Accept text/event-stream
+    S->>R: subscribe queue maxsize 40
+    S->>R: get_status snapshot
+    S-->>B: event init build, thresholds, verdict, history, stickers
+    loop Every 0.30s tick
+        R->>F: ingest sensor samples and build_snapshot
         R-->>S: fan-out tick to subscriber queues
-        S-->>B: event: tick (room_state, presence_state, quiet_for_s, sensors, kpis)
+        S-->>B: event tick room_state, presence_state, quiet_for_s, sensors, kpis
     end
-    B->>S: POST /api/config {"delta_enter": 3.0, "occupancy_hold_s": 300}
-    S->>R: update_thresholds(...)
-    S-->>B: 200 {"ok": true, "thresholds": {...}, "occupancy_hold_s": 300.0}
+    B->>S: POST /api/config delta_enter 3.0, occupancy_hold_s 300
+    S->>R: update_thresholds
+    S-->>B: 200 ok true, updated thresholds and hold timer
 ```
 
 ---
@@ -51,20 +51,20 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as Browser (Phone Access Modal)
+    participant B as Browser Phone Modal
     participant S as SniffHttpServer
     participant R as MonitoringRuntime
-    participant D as adb_discover.py
-    participant P as Android Phone (:5555)
+    participant D as adb_discover
+    participant P as Android Phone 5555
 
     B->>S: POST /api/adb/discover
-    S->>R: discover_and_attach_phones(active_probe=True)
-    R->>D: Stage 1: adb devices -l · Stage 2: adb mdns · Stage 3: 64-worker /24 TCP:5555
-    D->>P: TCP connect + adb connect <phone_ip>:5555
-    P-->>D: Connected (TECNO CM6)
-    R->>R: Start AndroidAdbSensor + register detector + roll CSV part-file
-    R-->>B: SSE event: topology (updated mode & sensor_stickers)
-    S-->>B: 200 {"ok": true, "attached": [...], "adb_devices": [...]}
+    S->>R: discover_and_attach_phones active_probe true
+    R->>D: Stage 1 adb devices · Stage 2 mdns · Stage 3 /24 TCP 5555
+    D->>P: TCP probe and adb connect phone_ip:5555
+    P-->>D: Connected TECNO CM6
+    R->>R: Start AndroidAdbSensor, register detector, roll CSV part-file
+    R-->>B: SSE event topology updated mode and sensor_stickers
+    S-->>B: 200 ok true, attached sensors and adb_devices
 ```
 
 ---

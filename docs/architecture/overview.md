@@ -8,27 +8,27 @@ Sniff Sniff is a **self-contained, single-repository, zero-dependency** Python 3
 
 ```mermaid
 flowchart TB
-    subgraph Clients ["Client Layer (100% Offline LAN)"]
-        Browser["Desktop & Phone Browsers\nVendored Bootstrap 5.3.3 + HTML5 Canvas\n2D Room Grid · Waveforms · 6 Modals"]
-        Term["Terminal CLI\nANSI Sparklines + Event Ticker"]
+    subgraph Clients["Client Layer - 100% Offline LAN"]
+        Browser["Desktop and Phone Browsers<br/>Vendored Bootstrap 5.3.3 + HTML5 Canvas<br/>2D Room Grid · Waveforms · 6 Modals"]
+        Term["Terminal CLI<br/>ANSI Sparklines + Event Ticker"]
     end
 
-    subgraph Runtime ["Sniff Sniff Runtime Process (Python 3.12 Stdlib)"]
-        Server["SniffHttpServer (:8765)\nREST · SSE /api/events · /docs · /api/openapi.yaml"]
-        Orch["MonitoringRuntime\nTick Loop (~3.3 Hz) · Live Hot-Attach · SSE Fan-out"]
-        Fusion["RoomFusionEngine\nSTILL / MOTION / MULTI_PATH\nOccupied -> Likely Empty Hold Timer"]
-        DSP["AdaptiveMotionDetector (1..N)\nMedian Baseline · Jitter σ · Hysteresis · Auto-Settle"]
-        Watcher["MultiApWatcher\nUnconnected Neighbor APs (4s sweeps)"]
-        Inv["Network Inventory & Verdict\nNIC Specs · Chipset Verdict · LAN ARP · Stickers"]
-        Logs["Logging & Persistence\nSessionLogger (10 MB CSV) · RingBuffer (/api/logs)"]
-        Alerts["MotionNotifier\nnotify-send + Validated Webhook"]
+    subgraph Runtime["Sniff Sniff Runtime Process - Python 3.12 Stdlib"]
+        Server["SniffHttpServer :8765<br/>REST · SSE /api/events · /docs · OpenAPI"]
+        Orch["MonitoringRuntime<br/>Tick Loop 3.3 Hz · Live Hot-Attach · SSE Fan-out"]
+        Fusion["RoomFusionEngine<br/>STILL / MOTION / MULTI_PATH<br/>Occupied to Likely Empty Hold Timer"]
+        DSP["AdaptiveMotionDetector<br/>Median Baseline · Jitter σ · Hysteresis · Auto-Settle"]
+        Watcher["MultiApWatcher<br/>Unconnected Neighbor APs 4s Sweeps"]
+        Inv["Network Inventory and Verdict<br/>NIC Specs · Chipset Verdict · LAN ARP · Stickers"]
+        Logs["Logging and Persistence<br/>SessionLogger 10 MB CSV · RingBuffer /api/logs"]
+        Alerts["MotionNotifier<br/>notify-send + Validated Webhook"]
     end
 
-    subgraph Hardware ["RF Sensors (BaseSensor Implementations)"]
-        Laptop["LaptopWifiSensor\nLinux iw/procfs (Auto-Failover)\nWindows netsh · macOS wdutil"]
-        Phone["AndroidAdbSensor\nPersistent adb shell\n+ 3-Stage /24 Discovery"]
-        ESP["Esp32CsiSensor\nUDP / Linux termios Serial\n52-Subcarrier I/Q Amplitudes"]
-        Replay["CsvReplaySensor\nDeterministic Offline Playback"]
+    subgraph Hardware["RF Sensors - BaseSensor Implementations"]
+        Laptop["LaptopWifiSensor<br/>Linux iw/procfs Auto-Failover<br/>Windows netsh · macOS wdutil"]
+        Phone["AndroidAdbSensor<br/>Persistent adb shell<br/>3-Stage /24 Discovery"]
+        ESP["Esp32CsiSensor<br/>UDP / Linux termios Serial<br/>52-Subcarrier I/Q Amplitudes"]
+        Replay["CsvReplaySensor<br/>Deterministic Offline Playback"]
     end
 
     Browser -->|"HTTP REST + Live SSE"| Server

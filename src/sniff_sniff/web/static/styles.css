@@ -431,6 +431,101 @@ canvas {
   color: #0369a1 !important;
 }
 
+/* Offline Visual Architecture & Sequence Diagrams in /docs */
+.doc-diagram-card {
+  background-color: var(--sniff-tile);
+}
+
+.doc-diag-board {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0.75rem;
+}
+
+.doc-diag-board.is-vertical {
+  flex-direction: column;
+}
+
+.doc-diag-group {
+  flex: 1 1 220px;
+  background-color: var(--sniff-card);
+  border: 1px solid var(--sniff-border);
+  border-radius: 0.65rem;
+  padding: 0.75rem;
+}
+
+.doc-diag-group-hdr {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.6rem;
+}
+
+.doc-diag-nodes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.doc-diag-node {
+  background-color: var(--sniff-tile);
+  border: 1px solid var(--sniff-border);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.65rem;
+}
+
+.doc-diag-node-title {
+  font-weight: 700;
+  font-size: 0.84rem;
+  color: var(--sniff-text-strong);
+}
+
+.doc-diag-sub {
+  font-size: 0.74rem;
+  color: var(--bs-secondary-color);
+  line-height: 1.3;
+}
+
+.doc-diag-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+}
+
+.doc-diag-edges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--sniff-border);
+}
+
+.doc-diag-edge {
+  font-size: 0.73rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background-color: var(--sniff-card);
+  border: 1px solid var(--sniff-border);
+  color: var(--sniff-text-strong);
+}
+
+.doc-seq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.doc-seq-row {
+  font-size: 0.82rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 0.45rem;
+  background-color: var(--sniff-card);
+  border: 1px solid var(--sniff-border);
+}
+
 /* Light-mode table header polish (dashboard + /docs tables) */
 [data-bs-theme="light"] .table-dark {
   --bs-table-bg: #e2e8f0;

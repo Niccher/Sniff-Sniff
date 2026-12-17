@@ -344,6 +344,161 @@ def _split_table_row(line: str) -> list[str]:
     return [cell.strip().replace(r"\|", "|") for cell in UNESCAPED_PIPE_RE.split(trimmed)]
 
 
+def _render_mermaid_visual(raw_lines: list[str]) -> str:
+    """Render Mermaid `flowchart` and `sequenceDiagram` blocks as crisp offline visual cards."""
+    cleaned = [ln.strip() for ln in raw_lines if ln.strip()]
+    if not cleaned:
+        return ""
+    header = cleaned[0].lower()
+    raw_source = html.escape("\n".join(raw_lines))
+
+    # 1. Visual Flowchart Renderer (LR or TB)
+    if header.startswith(("flowchart", "graph")):
+        is_tb = "tb" in header or "td" in header
+        groups: list[tuple[str, list[tuple[str, list[str]]]]] = []
+        current_group: tuple[str, list[tuple[str, list[str]]]] | None = None
+        loose_nodes: list[tuple[str, list[str]]] = []
+        edges: list[tuple[str, str, str]] = []
+        node_titles: dict[str, str] = {}
+
+        sub_re = re.compile(r'^subgraph\s+\w+\s*(?:\["([^"]+)"\]|(.+))$')
+        node_re = re.compile(r'^(\w+)\s*\["([^"]+)"\]$')
+        edge_re = re.compile(r'^(\w+)\s*-->(?:\|"([^"]+)"\|)?\s*(\w+)$')
+
+        for ln in cleaned[1:]:
+            if ln == "end":
+                current_group = None
+                continue
+            sm = sub_re.match(ln)
+            if sm:
+                title = (sm.group(1) or sm.group(2) or "Layer").strip().strip('"')
+                current_group = (title, [])
+                groups.append(current_group)
+                continue
+            nm = node_re.match(ln)
+            if nm:
+                nid = nm.group(1)
+                parts = [p.strip() for p in re.split(r"<br\s*/?>|\\n", nm.group(2)) if p.strip()]
+                node_titles[nid] = parts[0] if parts else nid
+                if current_group is not None:
+                    current_group[1].append((nid, parts))
+                else:
+                    loose_nodes.append((nid, parts))
+                continue
+            em = edge_re.match(ln)
+            if em:
+                edges.append((em.group(1), em.group(3), em.group(2) or ""))
+
+        if loose_nodes and not groups:
+            groups.append(("Architecture Components", loose_nodes))
+
+        if groups:
+            accents = ("info", "primary", "success", "warning")
+            group_html: list[str] = []
+            for idx, (g_title, g_nodes) in enumerate(groups):
+                accent = accents[idx % len(accents)]
+                cards: list[str] = []
+                for _, parts in g_nodes:
+                    head = html.escape(parts[0]) if parts else ""
+                    subs = "".join(
+                        f'<div class="doc-diag-sub">{html.escape(p)}</div>' for p in parts[1:]
+                    )
+                    cards.append(
+                        f'<div class="doc-diag-node border-{accent}-subtle">'
+                        f'<div class="doc-diag-node-title">{head}</div>{subs}</div>'
+                    )
+                group_html.append(
+                    f'<div class="doc-diag-group">'
+                    f'<div class="doc-diag-group-hdr text-{accent}">'
+                    f'<i class="bi bi-layers-fill me-1"></i>{html.escape(g_title)}</div>'
+                    f'<div class="doc-diag-nodes">{"".join(cards)}</div>'
+                    f"</div>"
+                )
+                if idx + 1 < len(groups):
+                    arrow_icon = "bi-arrow-down-circle-fill" if is_tb else "bi-arrow-right-circle-fill"
+                    group_html.append(
+                        f'<div class="doc-diag-arrow text-info"><i class="bi {arrow_icon}"></i></div>'
+                    )
+
+            flow_chips = ""
+            if edges:
+                chips = []
+                for src, dst, lbl in edges[:12]:
+                    s_lbl = html.escape(node_titles.get(src, src))
+                    d_lbl = html.escape(node_titles.get(dst, dst))
+                    mid = f" <em>({html.escape(lbl)})</em> " if lbl else " "
+                    chips.append(
+                        f'<span class="doc-diag-edge">{s_lbl}'
+                        f'<i class="bi bi-arrow-right mx-1 text-info"></i>{mid}{d_lbl}</span>'
+                    )
+                flow_chips = f'<div class="doc-diag-edges mt-2">{"".join(chips)}</div>'
+
+            layout_cls = "doc-diag-board is-vertical" if is_tb else "doc-diag-board"
+            return (
+                '<div class="doc-diagram-card rounded p-3 border border-secondary-subtle my-3">'
+                f'<div class="{layout_cls}">{"".join(group_html)}</div>'
+                f"{flow_chips}"
+                '<details class="mt-2 small text-secondary">'
+                '<summary style="cursor:pointer;">View Mermaid Source</summary>'
+                f'<pre class="doc-pre rounded p-2 mt-2 mb-0 border border-secondary-subtle">'
+                f'<code class="language-mermaid">{raw_source}</code></pre>'
+                "</details></div>"
+            )
+
+    # 2. Visual Sequence Diagram Renderer
+    if header.startswith("sequencediagram"):
+        participants: dict[str, str] = {}
+        steps: list[tuple[int, str, str, str, bool]] = []
+        part_re = re.compile(r"^participant\s+(\w+)\s+as\s+(.+)$")
+        msg_re = re.compile(r"^(\w+)\s*(-->>|->>)\s*(\w+)\s*:\s*(.+)$")
+        step_no = 0
+        for ln in cleaned[1:]:
+            pm = part_re.match(ln)
+            if pm:
+                participants[pm.group(1)] = pm.group(2).strip()
+                continue
+            mm = msg_re.match(ln)
+            if mm:
+                step_no += 1
+                steps.append(
+                    (step_no, mm.group(1), mm.group(3), mm.group(4).strip(), mm.group(2) == "-->>")
+                )
+        if steps:
+            p_pills = "".join(
+                f'<span class="badge text-bg-secondary me-1 mb-1">{html.escape(name)}</span>'
+                for name in participants.values()
+            )
+            step_rows: list[str] = []
+            for num, src, dst, msg, is_reply in steps:
+                s_name = html.escape(participants.get(src, src))
+                d_name = html.escape(participants.get(dst, dst))
+                arrow = "bi-arrow-return-left text-success" if is_reply else "bi-arrow-right text-info"
+                step_rows.append(
+                    f'<div class="doc-seq-row">'
+                    f'<span class="badge text-bg-info me-2">{num}</span>'
+                    f'<strong class="me-1">{s_name}</strong>'
+                    f'<i class="bi {arrow} mx-1"></i>'
+                    f'<strong class="ms-1 me-2">{d_name}:</strong>'
+                    f'<span class="text-secondary">{html.escape(msg)}</span>'
+                    f"</div>"
+                )
+            return (
+                '<div class="doc-diagram-card rounded p-3 border border-secondary-subtle my-3">'
+                f'<div class="mb-2">{p_pills}</div>'
+                f'<div class="doc-seq-list">{"".join(step_rows)}</div>'
+                '<details class="mt-2 small text-secondary">'
+                '<summary style="cursor:pointer;">View Mermaid Source</summary>'
+                f'<pre class="doc-pre rounded p-2 mt-2 mb-0 border border-secondary-subtle">'
+                f'<code class="language-mermaid">{raw_source}</code></pre>'
+                "</details></div>"
+            )
+
+    return (
+        '<pre class="doc-pre rounded p-3 border border-secondary-subtle">'
+        f'<code class="language-mermaid">{raw_source}</code></pre>'
+    )
+
+
 def render_markdown_to_html(markdown_text: str, *, current_rel_path: str = "README.md") -> str:
     """Convert standard GFM Markdown into clean, sanitized Bootstrap 5 HTML."""
     lines = markdown_text.splitlines()
@@ -359,21 +514,25 @@ def render_markdown_to_html(markdown_text: str, *, current_rel_path: str = "READ
             i += 1
             continue
 
-        # Fenced code block
+        # Fenced code block (renders `mermaid` diagrams visually offline)
         if stripped.startswith("```"):
-            lang = html.escape(stripped[3:].strip())
-            code_lines: list[str] = []
+            raw_lang = stripped[3:].strip()
+            lang = html.escape(raw_lang)
+            raw_code_lines: list[str] = []
             i += 1
             while i < n and not lines[i].strip().startswith("```"):
-                code_lines.append(html.escape(lines[i]))
+                raw_code_lines.append(lines[i])
                 i += 1
             i += 1
-            cls = f' class="language-{lang}"' if lang else ""
-            out.append(
-                f'<pre class="doc-pre rounded p-3 border border-secondary-subtle"><code{cls}>'
-                + "\n".join(code_lines)
-                + "</code></pre>"
-            )
+            if raw_lang.lower() == "mermaid":
+                out.append(_render_mermaid_visual(raw_code_lines))
+            else:
+                cls = f' class="language-{lang}"' if lang else ""
+                out.append(
+                    f'<pre class="doc-pre rounded p-3 border border-secondary-subtle"><code{cls}>'
+                    + "\n".join(html.escape(c) for c in raw_code_lines)
+                    + "</code></pre>"
+                )
             continue
 
         # Headings (# .. ####)

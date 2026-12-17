@@ -80,6 +80,13 @@ A paragraph with **bold**, *italic*, `inline_code`, and [Arch](docs/architecture
         self.assertIn("alert alert-info", rendered)
         self.assertIn("Offline alert card works", rendered)
 
+        # Verify offline visual architecture & sequence diagram rendering
+        qs = load_doc_page("quickstart")
+        self.assertIn("doc-diagram-card", qs["html"])
+        self.assertIn("doc-diag-group", qs["html"])
+        comm = load_doc_page("communication")
+        self.assertIn("doc-seq-row", comm["html"])
+
     def test_load_all_allowlisted_docs_and_fallback_unknown_slug(self) -> None:
         slugs = {p.slug for p in DOC_CATALOG}
         self.assertIn("esp32", slugs)

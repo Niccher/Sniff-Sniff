@@ -61,24 +61,24 @@ At runtime, Sniff Sniff interacts with:
 
 ```mermaid
 flowchart LR
-    subgraph Receivers ["RF Receivers (BaseSensor)"]
-        Lap["LaptopWifiSensor\nLinux iw / Win netsh / macOS\n(Auto Interface Failover)"]
-        Phn["AndroidAdbSensor\nPersistent adb shell\n(LAN /24 Auto-Discover + Hot-Attach)"]
-        Esp["Esp32CsiSensor\nUDP :5566 / Serial\n(52-Subcarrier CSI)"]
-        Watch["MultiApWatcher / Monitor\nUnconnected APs (4s)\n& 10 Hz Radiotap Beacons"]
+    subgraph Receivers["RF Receivers - BaseSensor"]
+        Lap["LaptopWifiSensor<br/>Linux iw / Win netsh / macOS<br/>Auto Interface Failover"]
+        Phn["AndroidAdbSensor<br/>Persistent adb shell<br/>LAN /24 Auto-Discover + Hot-Attach"]
+        Esp["Esp32CsiSensor<br/>UDP 5566 or Serial<br/>52-Subcarrier CSI"]
+        Watch["MultiApWatcher and Monitor<br/>Unconnected APs 4s<br/>10 Hz Radiotap Beacons"]
     end
 
-    subgraph Core ["Sniff Sniff Runtime (Python 3.12 Stdlib)"]
-        DSP["AdaptiveMotionDetector\nMedian Baseline · Jitter σ\nHysteresis · Auto-Settle"]
-        Fusion["RoomFusionEngine\nSTILL / MOTION / MULTI_PATH\nOccupied -> Likely Empty Hold"]
-        Log["SessionLogger & Ring Logs\nRotating CSV (10 MB) + JSONL\n+ /api/logs Buffer"]
-        HTTP["SniffHttpServer (:8765)\nREST · SSE · /docs · /api/openapi.yaml"]
+    subgraph Core["Sniff Sniff Runtime - Python 3.12 Stdlib"]
+        DSP["AdaptiveMotionDetector<br/>Median Baseline · Jitter σ<br/>Hysteresis · Auto-Settle"]
+        Fusion["RoomFusionEngine<br/>STILL / MOTION / MULTI_PATH<br/>Occupied to Likely Empty Hold"]
+        Log["SessionLogger and Ring Logs<br/>Rotating CSV 10 MB + JSONL<br/>/api/logs Ring Buffer"]
+        HTTP["SniffHttpServer :8765<br/>REST · SSE · /docs · OpenAPI"]
     end
 
-    subgraph Clients ["Local Viewers & Alerts"]
-        Web["Desktop & Phone Browsers\n2D Room Grid · Waveforms\nOffline QR · 6 Modals"]
-        CLI["Terminal CLI Dashboard\nANSI Sparklines + Event Ticker"]
-        Alerts["MotionNotifier\nnotify-send + Local Webhook"]
+    subgraph Clients["Local Viewers and Alerts"]
+        Web["Desktop and Phone Browsers<br/>2D Room Grid · Waveforms<br/>Offline QR · 6 Modals"]
+        CLI["Terminal CLI Dashboard<br/>ANSI Sparklines + Event Ticker"]
+        Alerts["MotionNotifier<br/>notify-send + Local Webhook"]
     end
 
     Lap --> DSP
