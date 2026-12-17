@@ -18,11 +18,14 @@ CsvReplaySensor     ──┘          │                                      
 
 | Module | Purpose |
 | :--- | :--- |
+| `sniff` (root launcher) | Self-sustaining one-command entry script (`./sniff`, `./sniff laptop`, `./sniff phone`, `./sniff hybrid`, `./sniff test`). |
+| `sniff_sniff.versioning` | Single source of truth for `APP_VERSION`, `API_VERSION`, and cached Git commit hash & date (`get_build_info()`). |
+| `sniff_sniff.alerts` | Non-blocking `MotionNotifier` supporting debounced desktop alerts (`notify-send`) and validated `http(s)` webhooks. |
 | `sniff_sniff.config` | Typed `AppConfig`, `RunMode` (`auto`, `laptop`, `phone`, `hybrid`), `DetectorProfile` presets, and input validators. |
-| `sniff_sniff.doctor` | Inspects Linux wireless hardware (`lspci`, `iw`, `/proc/net/wireless`), ADB devices, LAN IP, and UFW rules. |
-| `sniff_sniff.network_info` | Inspects full local NIC specs (PCI ID, driver, channel/width, TX power, bitrates, retries, monitor/CSI flags), Android device properties (`brand`, `model`, Android version, SoC), hardware sticker generation, and LAN device discovery (`ip neigh` + optional `/24` UDP ARP probe). |
-| `sniff_sniff.sensors.base` | Thread-safe `BaseSensor` ABC and immutable `Sample` dataclass (RSSI, BSSID, SSID, frequency, TX/RX bitrates). |
-| `sniff_sniff.sensors.laptop` | Auto-discovers Linux wireless interface, polls `iw dev <iface> link` (falling back to `/proc/net/wireless`), and runs an optional lightweight gateway ping. |
+| `sniff_sniff.doctor` | Inspects wireless hardware, ADB devices, LAN IP, and UFW rules. |
+| `sniff_sniff.network_info` | Inspects local NIC specs (Linux `iw`/`lspci` with wired Ethernet default-route fallback), Android device properties, hardware stickers, and LAN discovery (`ip neigh` on Linux, `arp -a` on Windows/macOS). |
+| `sniff_sniff.sensors.laptop` | Cross-platform laptop Wi-Fi RSSI sensor (Linux `iw`/`/proc/net/wireless`, Windows `netsh`, macOS `wdutil`/`system_profiler`). |
+| `sniff_sniff.web.docs_renderer` | Zero-dependency, HTML-escaped GFM Markdown renderer powering `/docs` and `/api/docs` straight from repository `.md` files. |
 | `sniff_sniff.sensors.android_adb` | Maintains a single persistent `adb -s <target> shell` stream, cleans up its remote keepalive ping via shell `trap`, and reconnects with exponential backoff (`2s → 15s`). |
 | `sniff_sniff.sensors.scanner` | Non-root nearby AP scanner (`nmcli` on Linux + `cmd wifi list-scan-results` on Android) with co-channel overlap detection. |
 | `sniff_sniff.sensors.replay` | Deterministic CSV playback sensor supporting both 1-sensor and multi-sensor logs. |
@@ -36,9 +39,12 @@ CsvReplaySensor     ──┘          │                                      
 
 | Method & Path | Purpose |
 | :--- | :--- |
-| `GET /` | Single-page Bootstrap 5 dashboard (`index.html`). |
+| `GET /` | Single-page Bootstrap 5 dashboard (`index.html`, cache-busted assets + live Git footer). |
+| `GET /docs?page=<slug>` | Full offline documentation hub rendered from `README.md`, `docs/*.md`, and `CHANGELOG.md`. |
+| `GET /api/docs?page=<slug>` | JSON payload with rendered documentation HTML and navigation catalog. |
 | `GET /vendor/...` | Offline-vendored Bootstrap CSS/JS (with Popper) and Bootstrap Icons font/CSS. |
-| `GET /api/status` | Full bootstrap payload (mode, KPIs, thresholds, stickers, NIC info, history, markers, events). |
+| `GET /qr.js` | Offline pure-JS ISO 18004 SVG QR code encoder for Phone Access modal. |
+| `GET /api/status` | Full bootstrap payload (`build` version/commit metadata, mode, KPIs, thresholds, stickers, NIC info, history, markers, events). |
 | `GET /api/events` | Server-Sent Events stream emitting `init`, `tick`, and `marker` events plus `: keepalive` heartbeats. |
 | `GET /api/network?sweep=0\|1` | Local NIC telemetry, connected ADB devices, and LAN neighbor table (`sweep=1` runs a polite `/24` ARP probe). |
 | `GET /api/scan` | On-demand nearby Wi-Fi AP scan from laptop and connected ADB phone(s) with co-channel flags. |

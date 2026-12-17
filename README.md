@@ -1,70 +1,62 @@
 # Sniff Sniff
 
-Local-first, zero-dependency Python 3.12 toolkit that turns Wi-Fi signal strength (**RSSI**) from a **standalone Linux laptop**, a **standalone Android phone (ADB)**, or a **hybrid laptop + phone array** into a single-page Bootstrap 5 live RF motion and network monitor for desktop and mobile browsers.
+Local-first, zero-dependency Python 3.12 toolkit that turns Wi-Fi signal strength (**RSSI**) from a **standalone laptop** (Linux, Windows, or macOS), a **standalone Android phone (ADB)**, or a **hybrid laptop + phone array** into a self-sustaining single-page Bootstrap 5 live RF motion and network monitor.
 
-## Features
-* **Four Operating Modes:**
-  * `--mode laptop` — Standalone Linux Wi-Fi sensing (no phone or ADB required).
-  * `--mode phone` — Standalone Android phone sensing over USB or Wi-Fi ADB.
-  * `--mode hybrid` — Simultaneous Laptop + Android Phone dual-path monitoring.
-  * `--mode auto` *(default)* — Uses Laptop + connected ADB phone(s), degrading cleanly to laptop-only if no phone is attached.
-* **Single-Page Bootstrap 5 + Bootstrap Icons Dashboard (100% Offline LAN):**
-  * **Live View Filter:** Switch instantaneously between **All**, **Laptop Only**, and **Phone Only** without restarting.
-  * **Hardware Stickers with Tooltips:** Chipset, driver, band/channel/width, monitor/CSI tier on the Laptop card; Model, Android version, SoC, and ADB USB/Wi-Fi transport on the Phone card.
-  * **Live Waveform & Activity Strip:** Scrolling HTML5 `<canvas>` with adaptive baselines, red motion bands, violet experiment markers, and a recent activity heatmap strip.
-  * **Network Card & LAN Device Panels:** Inspect your local Wi-Fi adapter (MAC, IPv4, gateway, TX/RX bitrates, TX retries), view/scan available hosts on your LAN (`ip neigh` + optional `/24` sweep), and scan nearby Wi-Fi APs with co-channel overlap warnings.
-  * **Deep-Dive Bootstrap Modals:** Full NIC hardware specs + UFW firewall helper, Phone Quick-Connect & ADB list, Deep Sensor Telemetry, Drop Experiment Marker, and Saved CSV Session Replay.
-* **Adaptive DSP:** Median baseline + hysteresis cooldown + AP BSSID roam reset + automatic plateau settle recalibration.
+## One-Command Quickstart (No `pip` or Virtualenv Needed)
 
-## Requirements
-* **OS:** Linux (with `iw` or `/proc/net/wireless` for live laptop sensing; offline `replay` works cross-platform).
-* **Python:** `3.12+` (standard library only — zero `pip` runtime dependencies).
-* **Optional (Phone / Hybrid Modes):** `adb` (`sudo apt install android-tools-adb`) and an Android device with USB or Wireless Debugging enabled.
+Clone the repository and run `./sniff` (or `python3 sniff`) directly:
 
-## Quickstart
-
-Run directly from the repository with `PYTHONPATH=src` (zero installs needed) or install editable (`pip install -e .`).
-
-### 1. Check hardware & readiness
 ```bash
-PYTHONPATH=src python3 -m sniff_sniff doctor
-```
+# Auto mode: live web dashboard on LAN (Laptop + Phone if connected, else Laptop-only)
+./sniff
 
-### 2. Launch the Single-Page Web Dashboard
-```bash
-# Standalone Laptop Mode (binds http://127.0.0.1:8765)
-PYTHONPATH=src python3 -m sniff_sniff run --mode laptop
+# Standalone Laptop-only web dashboard (127.0.0.1:8765, zero ADB required)
+./sniff laptop
 
-# Standalone Phone-Only Mode via ADB (binds 0.0.0.0:8765 for desktop & phone browsers)
-PYTHONPATH=src python3 -m sniff_sniff run --mode phone
+# Standalone Phone-only web dashboard over ADB (0.0.0.0:8765)
+./sniff phone
 
-# Hybrid Mode (Laptop + Phone, accessible on laptop localhost:8765 & phone http://<LAN_IP>:8765)
-PYTHONPATH=src python3 -m sniff_sniff run --mode hybrid
+# Dual Laptop + Phone web dashboard (accessible on laptop & phone browsers)
+./sniff hybrid
 
-# Auto Mode with LAN access enabled
-PYTHONPATH=src python3 -m sniff_sniff run --lan
-```
+# Hardware, ADB, LAN IP, and firewall readiness check
+./sniff doctor
 
-### 3. Terminal CLI, Nearby AP Scanner & Offline Replay
-```bash
-# Terminal-only sparkline monitor
-PYTHONPATH=src python3 -m sniff_sniff cli --mode auto
+# Scan nearby 2.4/5 GHz Wi-Fi access points
+./sniff scan
 
-# Scan nearby 2.4/5 GHz APs from laptop and/or phone
-PYTHONPATH=src python3 -m sniff_sniff scan
+# Terminal-only ANSI sparkline monitor
+./sniff cli --mode auto
 
 # Replay a saved CSV session in the web dashboard
-PYTHONPATH=src python3 -m sniff_sniff replay logs/rssi_YYYYMMDD_HHMMSS.csv --web
+./sniff replay logs/rssi_YYYYMMDD_HHMMSS.csv --web
+
+# Run the entire automated test suite
+./sniff test
 ```
 
-## Running Tests
-```bash
-python3 -m unittest discover -s tests -v
-```
+*(You can also run via `PYTHONPATH=src python3 -m sniff_sniff ...` or install globally with `pip install -e .` to use `sniff-sniff`.)*
+
+## Highlights
+* **100% Offline Single-Page Bootstrap 5 + Bootstrap Icons UI:** All assets are vendored locally—works on an isolated LAN with zero CDN dependency.
+* **Live View Toggle (`All` / `Laptop Only` / `Phone Only`):** Filter the waveform, RF Link Map, heatmap strip, and cards instantly without restarting.
+* **Hardware Stickers & Tooltips:** Chipset, driver, band/channel/width, monitor/CSI tier on the Laptop card; model, Android version, SoC, and ADB USB/Wi-Fi transport on the Phone card.
+* **Visual RF Link Map & Custom Room Names:** Pulsing Router → Receiver links with inline editable room labels saved in `localStorage`.
+* **Offline SVG QR Code & PNG Export:** Point your phone camera at the Phone Access modal to open the dashboard instantly, or export any live/replayed chart as a PNG image.
+* **Network Card, LAN Devices & Nearby APs:** Inspect local NIC specs (with wired Ethernet default-route fallback), discover LAN hosts (`ip neigh` / `arp -a`), and spot co-channel Wi-Fi neighbors.
+* **In-App Documentation Hub (`/docs`) & Quick Docs Drawer:** Offline documentation rendered directly from `README.md`, `docs/*.md`, and `CHANGELOG.md`, plus a live footer displaying app version, API version, Git commit hash, and commit date.
+* **Optional Motion Alerts:** Browser Notifications toggle, Web Audio beep tripwire, and CLI `--notify` (`notify-send`) or `--webhook <url>` with cooldown debounce.
+
+## Requirements
+* **Python:** `3.12+` (standard library only — zero runtime third-party packages).
+* **Linux:** `iw` (or `/proc/net/wireless`), `ip` (`iproute2`), optional `lspci` and `nmcli`.
+* **Windows / macOS:** Uses `netsh wlan` / `wdutil` / `system_profiler` and `arp -a`.
+* **Optional (Phone / Hybrid Modes):** `adb` (`android-tools-adb`) + an Android phone with USB or Wireless Debugging enabled.
 
 ## Documentation
 * [Architecture & API Reference](docs/architecture.md)
 * [Troubleshooting (Wireless ADB, UFW Firewall, Tuning)](docs/troubleshooting.md)
+* [Changelog](CHANGELOG.md)
 
 ## Disclaimer
 Sniff Sniff is designed strictly for passive/connected RF signal experimentation and motion sensing on your own hardware and networks. Consumer RSSI sensing detects coarse movement across signal paths (~1 dBm resolution) and is not a camera or raw CSI imaging system.
