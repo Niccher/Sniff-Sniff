@@ -1,51 +1,56 @@
 # Sniff Sniff
 
-Local-first, zero-dependency Python 3.12 toolkit that turns Wi-Fi signal strength (**RSSI**) from a **standalone Linux laptop**—or a **hybrid laptop + Android phone (ADB) array**—into a live RF motion monitor with real-time desktop and mobile web graphs.
+Local-first, zero-dependency Python 3.12 toolkit that turns Wi-Fi signal strength (**RSSI**) from a **standalone Linux laptop**, a **standalone Android phone (ADB)**, or a **hybrid laptop + phone array** into a single-page Bootstrap 5 live RF motion and network monitor for desktop and mobile browsers.
 
 ## Features
-* **Standalone Laptop Mode (`--mode laptop`):** Runs with no phone or ADB required, reading live RSSI from your Linux Wi-Fi interface (`iw` with automatic `/proc/net/wireless` fallback).
-* **Hybrid Laptop + Phone Mode (`--mode hybrid` / `--mode auto`):** Streams live RSSI from both your laptop and one or more Android phones over USB or Wireless ADB simultaneously, degrading cleanly to laptop-only if the phone disconnects.
-* **Live Desktop & Mobile Web Dashboard:** Real-time HTML5 `<canvas>` waveforms, adaptive baselines, shaded `MOTION` bands, sensitivity sliders, audio tripwire beep, and saved CSV replay—works completely offline on your home LAN with zero third-party packages.
-* **Adaptive DSP:** Median baseline + hysteresis + AP BSSID roam detection + automatic plateau settle recalibration.
-* **Hardware Doctor & Nearby AP Scanner:** `doctor` checks Wi-Fi hardware, ADB devices, LAN IP, and UFW rules; `scan` lists nearby 2.4/5 GHz APs.
+* **Four Operating Modes:**
+  * `--mode laptop` — Standalone Linux Wi-Fi sensing (no phone or ADB required).
+  * `--mode phone` — Standalone Android phone sensing over USB or Wi-Fi ADB.
+  * `--mode hybrid` — Simultaneous Laptop + Android Phone dual-path monitoring.
+  * `--mode auto` *(default)* — Uses Laptop + connected ADB phone(s), degrading cleanly to laptop-only if no phone is attached.
+* **Single-Page Bootstrap 5 + Bootstrap Icons Dashboard (100% Offline LAN):**
+  * **Live View Filter:** Switch instantaneously between **All**, **Laptop Only**, and **Phone Only** without restarting.
+  * **Hardware Stickers with Tooltips:** Chipset, driver, band/channel/width, monitor/CSI tier on the Laptop card; Model, Android version, SoC, and ADB USB/Wi-Fi transport on the Phone card.
+  * **Live Waveform & Activity Strip:** Scrolling HTML5 `<canvas>` with adaptive baselines, red motion bands, violet experiment markers, and a recent activity heatmap strip.
+  * **Network Card & LAN Device Panels:** Inspect your local Wi-Fi adapter (MAC, IPv4, gateway, TX/RX bitrates, TX retries), view/scan available hosts on your LAN (`ip neigh` + optional `/24` sweep), and scan nearby Wi-Fi APs with co-channel overlap warnings.
+  * **Deep-Dive Bootstrap Modals:** Full NIC hardware specs + UFW firewall helper, Phone Quick-Connect & ADB list, Deep Sensor Telemetry, Drop Experiment Marker, and Saved CSV Session Replay.
+* **Adaptive DSP:** Median baseline + hysteresis cooldown + AP BSSID roam reset + automatic plateau settle recalibration.
 
 ## Requirements
 * **OS:** Linux (with `iw` or `/proc/net/wireless` for live laptop sensing; offline `replay` works cross-platform).
 * **Python:** `3.12+` (standard library only — zero `pip` runtime dependencies).
-* **Optional (Hybrid Android Mode):** `adb` (`sudo apt install android-tools-adb`) and an Android phone with USB or Wireless Debugging enabled.
+* **Optional (Phone / Hybrid Modes):** `adb` (`sudo apt install android-tools-adb`) and an Android device with USB or Wireless Debugging enabled.
 
 ## Quickstart
 
-You can run directly from the repo with `PYTHONPATH=src` (no installation needed) or install editable (`pip install -e .`).
+Run directly from the repository with `PYTHONPATH=src` (zero installs needed) or install editable (`pip install -e .`).
 
-### 1. Check your hardware & readiness
+### 1. Check hardware & readiness
 ```bash
 PYTHONPATH=src python3 -m sniff_sniff doctor
 ```
 
-### 2. Standalone Laptop Mode (no phone needed)
+### 2. Launch the Single-Page Web Dashboard
 ```bash
-# Live web dashboard on http://127.0.0.1:8765
+# Standalone Laptop Mode (binds http://127.0.0.1:8765)
 PYTHONPATH=src python3 -m sniff_sniff run --mode laptop
 
-# Or terminal-only sparkline monitor
-PYTHONPATH=src python3 -m sniff_sniff cli --mode laptop
-```
+# Standalone Phone-Only Mode via ADB (binds 0.0.0.0:8765 for desktop & phone browsers)
+PYTHONPATH=src python3 -m sniff_sniff run --mode phone
 
-### 3. Hybrid Mode (Laptop + Android Phone over ADB)
-Connect your phone via USB or Wi-Fi ADB (`adb connect <PHONE_IP>:<PORT>`), then start the LAN-accessible dashboard:
-
-```bash
-# Binds 0.0.0.0:8765 so both laptop (localhost:8765) and phone (http://<LAPTOP_IP>:8765) can view graphs
+# Hybrid Mode (Laptop + Phone, accessible on laptop localhost:8765 & phone http://<LAN_IP>:8765)
 PYTHONPATH=src python3 -m sniff_sniff run --mode hybrid
 
-# Auto mode: uses phone(s) if connected, otherwise falls back cleanly to laptop-only
+# Auto Mode with LAN access enabled
 PYTHONPATH=src python3 -m sniff_sniff run --lan
 ```
 
-### 4. Scan Nearby APs & Replay Recorded Logs
+### 3. Terminal CLI, Nearby AP Scanner & Offline Replay
 ```bash
-# Scan nearby Wi-Fi networks from laptop and/or connected phone
+# Terminal-only sparkline monitor
+PYTHONPATH=src python3 -m sniff_sniff cli --mode auto
+
+# Scan nearby 2.4/5 GHz APs from laptop and/or phone
 PYTHONPATH=src python3 -m sniff_sniff scan
 
 # Replay a saved CSV session in the web dashboard
@@ -58,7 +63,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 ## Documentation
-* [Architecture & Extending Sensors](docs/architecture.md)
+* [Architecture & API Reference](docs/architecture.md)
 * [Troubleshooting (Wireless ADB, UFW Firewall, Tuning)](docs/troubleshooting.md)
 
 ## Disclaimer
